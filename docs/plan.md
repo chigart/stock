@@ -4,7 +4,7 @@
 **Environment:** Linux, Docker Engine, Docker Compose  
 **Infrastructure budget:** $0/month  
 **Estimated duration:** 2–4 days  
-**Target:** Four working, persistent local infrastructure services.
+**Target:** Three working, persistent local infrastructure services.
 
 ---
 
@@ -15,9 +15,8 @@ Build a local infrastructure environment consisting of:
 1. Apache Kafka in KRaft mode.
 2. ClickHouse.
 3. PostgreSQL.
-4. MinIO.
 
-All four services must:
+All three services must:
 
 - Run locally through Docker Compose.
 - Communicate through a shared Docker network.
@@ -65,8 +64,7 @@ stock-market-data-platform/
 │   │   └── init/
 │   ├── postgres/
 │   │   └── init/
-│   └── minio/
-│       └── init/
+
 ├── scripts/
 ├── tests/
 │   ├── infrastructure/
@@ -137,12 +135,6 @@ Include placeholders for:
 - Application username.
 - Application password.
 
-**MinIO**
-- API host port.
-- Console host port.
-- Root username.
-- Root password.
-
 Use the planned host ports:
 
 | Service | Host port |
@@ -151,8 +143,6 @@ Use the planned host ports:
 | ClickHouse HTTP | 8123 |
 | ClickHouse native | 9000 |
 | PostgreSQL | 5432 |
-| MinIO API | 9002 |
-| MinIO Console | 9001 |
 
 Use clear placeholder values. Do not put real credentials in this file.
 
@@ -210,17 +200,16 @@ infrastructure/docker-compose.yml
 
 Use Docker Compose Specification syntax.
 
-Define four services:
+Define three services:
 
 - `kafka`
 - `clickhouse`
 - `postgres`
-- `minio`
 
 Define:
 
 - One shared network.
-- Four named volumes.
+- Three named volumes.
 - Environment variable references.
 - Persistent storage mounts.
 - Restart policies.
@@ -232,7 +221,7 @@ Do not add application services.
 Acceptance criteria:
 
 ```bash
-docker compose -f infrastructure/docker-compose.yml config
+docker compose --env-file .env -f infrastructure/docker-compose.yml config
 ```
 
 must succeed.
@@ -244,15 +233,12 @@ Select compatible, maintained versions of:
 - Apache Kafka.
 - ClickHouse.
 - PostgreSQL.
-- MinIO.
 
 Check the official documentation and image sources. Choose latest maintained compatible versions.
 
 Do not use `latest`.
 
 Record the chosen versions in the Compose file and document them in `docs/infrastructure.md`.
-
-For MinIO, verify that the selected image source is currently maintained and that its licensing and distribution terms are suitable.
 
 Acceptance criteria:
 
@@ -264,7 +250,7 @@ Acceptance criteria:
 
 Create a dedicated network for the infrastructure.
 
-All four services must join it.
+All three services must join it.
 
 Use Docker service DNS names for internal communication.
 
@@ -274,7 +260,6 @@ Expected internal endpoints:
 kafka:9092
 clickhouse:9000
 postgres:5432
-minio:9000
 ```
 
 Acceptance criteria:
@@ -291,7 +276,6 @@ Create named volumes:
 kafka_data
 clickhouse_data
 postgres_data
-minio_data
 ```
 
 Mount each volume to the correct data directory for its service.
@@ -612,103 +596,9 @@ Acceptance criteria:
 
 ---
 
-# PHASE 7 — Configure MinIO
-
-## Task 7.1 — Configure MinIO service
-
-Configure a single local MinIO instance.
-
-Requirements:
-
-- Persistent storage.
-- API endpoint exposed on host port 9002.
-- Console exposed on host port 9001.
-- Credentials supplied through `.env`.
-- Health check.
-
-Expected endpoints:
-
-```text
-Host API:
-http://localhost:9002
-
-Host Console:
-http://localhost:9001
-
-Docker API:
-http://minio:9000
-```
-
-Acceptance criteria:
-
-- MinIO starts.
-- API endpoint responds.
-- Console is accessible.
-- Data is persistent.
-
-## Task 7.2 — Configure MinIO credentials
-
-Use environment variables for the root username and password.
-
-Do not hardcode credentials in initialization scripts.
-
-Acceptance criteria:
-
-- Credentials are configurable.
-- No secrets appear in committed files.
-
-## Task 7.3 — Create bucket initialization
-
-Create an initialization script under:
-
-```text
-infrastructure/minio/init/
-```
-
-Use the appropriate MinIO client or supported API.
-
-Create these buckets:
-
-```text
-market-raw
-market-processed
-market-archive
-```
-
-The script must be safe to rerun.
-
-Do not delete existing buckets or their contents during initialization.
-
-Acceptance criteria:
-
-- All three buckets exist.
-- Re-running initialization does not delete data.
-- Bucket creation is documented.
-
-## Task 7.4 — Start and verify MinIO
-
-Start:
-
-```bash
-docker compose -f infrastructure/docker-compose.yml up -d minio
-```
-
-Verify:
-
-- API availability.
-- Console availability.
-- Authentication.
-- Bucket listing.
-
-Acceptance criteria:
-
-- All three buckets exist.
-- The service is healthy.
-- A test object can be uploaded and downloaded.
-
 ---
 
-# PHASE 8 — Integrate the four services
+# PHASE 8 — Integrate the three services
 
 ## Task 8.1 — Start the complete infrastructure
 
@@ -726,8 +616,8 @@ docker compose -f infrastructure/docker-compose.yml ps
 
 Acceptance criteria:
 
-- All four services start.
-- All four services become healthy.
+- All three services start.
+- All three services become healthy.
 - No unexpected containers are created.
 
 ## Task 8.2 — Verify Docker DNS resolution
@@ -740,7 +630,6 @@ Verify:
 kafka
 clickhouse
 postgres
-minio
 ```
 
 Acceptance criteria:
@@ -758,7 +647,6 @@ Test:
 kafka:9092
 clickhouse:9000
 postgres:5432
-minio:9000
 ```
 
 Acceptance criteria:
@@ -776,8 +664,6 @@ From Linux, verify:
 | ClickHouse HTTP | localhost:8123 |
 | ClickHouse native | localhost:9000 |
 | PostgreSQL | localhost:5432 |
-| MinIO API | localhost:9002 |
-| MinIO Console | localhost:9001 |
 
 Acceptance criteria:
 
@@ -802,8 +688,7 @@ Initial approximate service targets:
 | Kafka | 1 GB |
 | ClickHouse | 1.5 GB |
 | PostgreSQL | 512 MB |
-| MinIO | 512 MB |
-| Total | 3.5 GB |
+| Total | 3 GB |
 
 These are initial planning targets, not guaranteed exact consumption figures.
 
@@ -860,21 +745,6 @@ Query the table again.
 Acceptance criteria:
 
 - Table and rows remain available.
-
-## Task 9.4 — Test MinIO persistence
-
-Upload a test object.
-
-Stop and restart MinIO.
-
-Download the object.
-
-Compare its contents with the original.
-
-Acceptance criteria:
-
-- Bucket and object remain available.
-- Downloaded content matches the original.
 
 ## Task 9.5 — Test full infrastructure restart
 
@@ -1022,7 +892,6 @@ make logs
 make logs-kafka
 make logs-clickhouse
 make logs-postgres
-make logs-minio
 make reset
 make validate
 ```
@@ -1122,22 +991,6 @@ Acceptance criteria:
 - CRUD operations work.
 - Application user permissions are sufficient but not excessive.
 
-## Task 12.5 — MinIO integration test
-
-Test:
-
-1. Connect to MinIO.
-2. List buckets.
-3. Upload a temporary test object.
-4. Download it.
-5. Compare its contents.
-6. Delete only the temporary test object.
-
-Acceptance criteria:
-
-- Object storage operations work.
-- Existing project buckets and objects are not modified.
-
 ## Task 12.6 — Run the integration suite
 
 Run:
@@ -1220,23 +1073,19 @@ Perform the following checks in order.
 
 - [ ] Docker Engine works.
 - [ ] Docker Compose works.
-- [ ] All four services start.
-- [ ] All four services become healthy.
+- [ ] All three services start.
+- [ ] All three services become healthy.
 - [ ] Kafka internal listener works.
 - [ ] Kafka external listener works.
 - [ ] ClickHouse HTTP interface works.
 - [ ] ClickHouse native interface works.
 - [ ] PostgreSQL connection works.
-- [ ] MinIO API works.
-- [ ] MinIO Console works.
-- [ ] All three MinIO buckets exist.
 
 ## Persistence validation
 
 - [ ] Kafka data survives restart.
 - [ ] ClickHouse data survives restart.
 - [ ] PostgreSQL data survives restart.
-- [ ] MinIO objects survive restart.
 - [ ] Normal shutdown does not delete volumes.
 
 ## Integration validation
@@ -1244,7 +1093,6 @@ Perform the following checks in order.
 - [ ] Kafka produce/consume test passes.
 - [ ] ClickHouse integration test passes.
 - [ ] PostgreSQL integration test passes.
-- [ ] MinIO integration test passes.
 
 ## Repository validation
 
@@ -1270,7 +1118,7 @@ Perform the following checks in order.
 
 Milestone 1 is complete only when:
 
-1. All four infrastructure services run locally through Docker Compose.
+1. All three infrastructure services run locally through Docker Compose.
 2. Each service has persistent storage.
 3. Each service has a working health check.
 4. Internal Docker networking works.
@@ -1315,7 +1163,6 @@ infra: add docker compose network and volumes
 infra: configure kafka in kraft mode
 infra: add clickhouse service
 infra: add postgres service
-infra: add minio service
 test: add infrastructure integration tests
 docs: document local infrastructure
 ```

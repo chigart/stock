@@ -20,7 +20,7 @@ The planned stack includes:
 - **Orchestration:** Apache Airflow
 - **Analytical storage:** ClickHouse
 - **Transactional storage:** PostgreSQL
-- **Object storage:** MinIO
+- **Object storage:** local filesystem
 - **Data formats:** Parquet
 - **Backend:** FastAPI
 - **Frontend:** React
