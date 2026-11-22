@@ -13,3 +13,13 @@ These versions were checked against the official release and image listings on
 The selected tags are recorded in
 [`infrastructure/docker-compose.yml`](../infrastructure/docker-compose.yml).
 Update them deliberately after checking release support and compatibility.
+
+## Kafka memory
+
+The Kafka container is limited to 1 GiB, with its JVM heap fixed at 512 MiB
+(`-Xms512m -Xmx512m`). This leaves memory for JVM native/off-heap allocations
+and other process overhead; heap size is not the container's total memory use.
+
+Kafka writes its logs to `/var/lib/kafka/data`, backed by the `kafka_data`
+named volume. This directory is present in the pinned image and writable by
+its non-root `appuser`.

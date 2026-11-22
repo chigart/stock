@@ -14,7 +14,10 @@ services:
       KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: "1"
       KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: "1"
       KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: "1"
+      KAFKA_SHARE_COORDINATOR_STATE_TOPIC_REPLICATION_FACTOR: "1"
+      KAFKA_SHARE_COORDINATOR_STATE_TOPIC_MIN_ISR: "1"
       KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: "0"
+      KAFKA_HEAP_OPTS: "-Xms512m -Xmx512m"
       KAFKA_LOG_DIRS: /var/lib/kafka/data
       TZ: ${TZ:-UTC}
     ports:
@@ -26,6 +29,7 @@ services:
     labels:
       com.chigart.stock.environment: ${PROJECT_ENV:-development}
     restart: unless-stopped
+    mem_limit: 1g
     healthcheck:
       test:
         - CMD-SHELL

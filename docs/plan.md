@@ -310,6 +310,8 @@ Acceptance criteria:
 
 ## Task 4.1 — Configure Kafka in KRaft mode
 
+**Status: COMPLETED**
+
 Configure one Kafka broker using KRaft.
 
 Requirements:
@@ -331,6 +333,8 @@ Acceptance criteria:
 - Kafka reports a healthy status.
 
 ## Task 4.2 — Configure Kafka listeners
+
+**Status: COMPLETED**
 
 Kafka must support two connection contexts:
 
@@ -361,6 +365,8 @@ Acceptance criteria:
 
 ## Task 4.3 — Configure Kafka memory usage
 
+**Status: COMPLETED**
+
 Set a conservative JVM heap suitable for the machine.
 
 Target approximately 1 GB of total Kafka container memory initially, including overhead.
@@ -375,6 +381,8 @@ Acceptance criteria:
 
 ## Task 4.4 — Configure Kafka health check
 
+**Status: COMPLETED**
+
 Implement a health check that verifies the broker is operational.
 
 Avoid a check that only confirms the process exists.
@@ -386,17 +394,19 @@ Acceptance criteria:
 
 ## Task 4.5 — Start Kafka independently
 
+**Status: COMPLETED**
+
 Start only Kafka:
 
 ```bash
-docker compose -f infrastructure/docker-compose.yml up -d kafka
+docker compose --env-file .env -f infrastructure/docker-compose.yml up -d kafka
 ```
 
 Inspect:
 
 ```bash
-docker compose -f infrastructure/docker-compose.yml ps
-docker compose -f infrastructure/docker-compose.yml logs kafka
+docker compose --env-file .env -f infrastructure/docker-compose.yml ps
+docker compose --env-file .env -f infrastructure/docker-compose.yml logs kafka
 ```
 
 Acceptance criteria:
@@ -406,6 +416,8 @@ Acceptance criteria:
 - Kafka health check passes.
 
 ## Task 4.6 — Verify Kafka connectivity
+
+**Status: COMPLETED**
 
 Use Kafka CLI tools from inside the container or a temporary client container.
 
