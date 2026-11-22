@@ -440,6 +440,8 @@ Acceptance criteria:
 
 ## Task 5.1 — Configure the ClickHouse service
 
+**Status: COMPLETED**
+
 Configure one ClickHouse instance.
 
 Requirements:
@@ -467,6 +469,8 @@ Acceptance criteria:
 
 ## Task 5.2 — Configure ClickHouse database and user
 
+**Status: COMPLETED**
+
 Create an initialization script under:
 
 ```text
@@ -493,6 +497,8 @@ Acceptance criteria:
 
 ## Task 5.3 — Configure ClickHouse memory usage
 
+**Status: COMPLETED**
+
 Set conservative memory limits.
 
 Target approximately 1.5 GB of container memory initially, subject to validation.
@@ -506,6 +512,8 @@ Acceptance criteria:
 
 ## Task 5.4 — Configure ClickHouse health check
 
+**Status: COMPLETED**
+
 Use an actual ClickHouse query, such as a simple `SELECT 1`, for health verification.
 
 Acceptance criteria:
@@ -514,6 +522,8 @@ Acceptance criteria:
 - Invalid credentials or a stopped service do not produce a false healthy state.
 
 ## Task 5.5 — Start and verify ClickHouse
+
+**Status: COMPLETED**
 
 Start:
 

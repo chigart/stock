@@ -46,21 +46,27 @@ services:
       CLICKHOUSE_USER: ${CLICKHOUSE_USER:?CLICKHOUSE_USER is required}
       CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?CLICKHOUSE_PASSWORD is required}
       CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+      CLICKHOUSE_APP_USER: ${CLICKHOUSE_APP_USER:?CLICKHOUSE_APP_USER is required}
+      CLICKHOUSE_APP_PASSWORD: ${CLICKHOUSE_APP_PASSWORD:?CLICKHOUSE_APP_PASSWORD is required}
       TZ: ${TZ:-UTC}
     ports:
-      - "${CLICKHOUSE_HTTP_PORT:?CLICKHOUSE_HTTP_PORT is required}:8123"
-      - "${CLICKHOUSE_NATIVE_PORT:?CLICKHOUSE_NATIVE_PORT is required}:9000"
+      - "127.0.0.1:${CLICKHOUSE_HTTP_PORT:?CLICKHOUSE_HTTP_PORT is required}:8123"
+      - "127.0.0.1:${CLICKHOUSE_NATIVE_PORT:?CLICKHOUSE_NATIVE_PORT is required}:9000"
     volumes:
       - clickhouse_data:/var/lib/clickhouse
+      - ./clickhouse/config/config.d/memory.xml:/etc/clickhouse-server/config.d/memory.xml:ro
+      - ./clickhouse/config/users.d/query-memory.xml:/etc/clickhouse-server/users.d/query-memory.xml:ro
+      - ./clickhouse/init:/docker-entrypoint-initdb.d:ro
     networks:
       - infrastructure
     labels:
       com.chigart.stock.environment: ${PROJECT_ENV:-development}
     restart: unless-stopped
+    mem_limit: 1536m
     healthcheck:
       test:
         - CMD-SHELL
-        - clickhouse-client --user "$${CLICKHOUSE_USER}" --password "$${CLICKHOUSE_PASSWORD}" --query 'SELECT 1' >/dev/null
+        - clickhouse-client --user "$${CLICKHOUSE_APP_USER}" --password "$${CLICKHOUSE_APP_PASSWORD}" --database "$${CLICKHOUSE_DB}" --query 'SELECT 1' >/dev/null
       interval: 10s
       timeout: 5s
       retries: 10
