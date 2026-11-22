@@ -92,6 +92,7 @@ services:
     labels:
       com.chigart.stock.environment: ${PROJECT_ENV:-development}
     restart: unless-stopped
+    mem_limit: 512m
     healthcheck:
       test:
         - CMD-SHELL

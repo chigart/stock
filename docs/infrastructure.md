@@ -14,6 +14,33 @@ The selected tags are recorded in
 [`infrastructure/docker-compose.yml`](../infrastructure/docker-compose.yml).
 Update them deliberately after checking release support and compatibility.
 
+## Starting and checking the integrated stack
+
+Start all services and inspect their health:
+
+```bash
+docker compose --env-file .env -f infrastructure/docker-compose.yml up -d
+docker compose --env-file .env -f infrastructure/docker-compose.yml ps
+```
+
+Host connections use `localhost`; services in the Compose network use service
+names:
+
+| Service | Host endpoint | Compose endpoint |
+|---|---|---|
+| Kafka | `localhost:9092` | `kafka:9092` |
+| ClickHouse HTTP | `localhost:8123` | `clickhouse:8123` |
+| ClickHouse native | `localhost:9000` | `clickhouse:9000` |
+| PostgreSQL | `localhost:5432` | `postgres:5432` |
+
+Stop the containers without deleting their persistent data:
+
+```bash
+docker compose --env-file .env -f infrastructure/docker-compose.yml down
+```
+
+Do not add `-v` unless you intend to remove the named data volumes.
+
 ## ClickHouse
 
 ClickHouse is limited to 1.5 GiB of container memory. Its global server
@@ -61,6 +88,10 @@ docker compose -f infrastructure/docker-compose.yml exec postgres \
 
 Port 5432 is bound to the local host. Connect from the host through
 `localhost:5432` and from other Compose services through `postgres:5432`.
+
+The PostgreSQL container is limited to 512 MiB. Together with the 1 GiB Kafka
+and 1.5 GiB ClickHouse limits, the stack has a 3 GiB combined container memory
+ceiling; actual usage is usually lower.
 
 ## Kafka memory
 

@@ -648,6 +648,8 @@ Acceptance criteria:
 
 ## Task 8.1 — Start the complete infrastructure
 
+**Status: COMPLETED**
+
 Start all services:
 
 ```bash
@@ -668,6 +670,8 @@ Acceptance criteria:
 
 ## Task 8.2 — Verify Docker DNS resolution
 
+**Status: COMPLETED**
+
 From a temporary container attached to the Compose network, test service-name resolution.
 
 Verify:
@@ -684,6 +688,8 @@ Acceptance criteria:
 - No static container IPs are required.
 
 ## Task 8.3 — Verify service-to-service connectivity
+
+**Status: COMPLETED**
 
 From a temporary container on the shared network, verify the relevant TCP endpoints.
 
@@ -702,6 +708,8 @@ Acceptance criteria:
 
 ## Task 8.4 — Verify host connectivity
 
+**Status: COMPLETED**
+
 From Linux, verify:
 
 | Service | Address |
@@ -717,6 +725,8 @@ Acceptance criteria:
 - No port conflicts exist.
 
 ## Task 8.5 — Review resource consumption
+
+**Status: COMPLETED**
 
 Run:
 
