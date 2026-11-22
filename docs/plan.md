@@ -74,7 +74,7 @@ stock-market-data-platform/
 ├── docs/
 │   ├── architecture.md
 │   ├── infrastructure.md
-│   ├── milestone-1-local-infrastructure.md
+│   ├── plan.md
 │   └── decisions/
 ├── .env.example
 ├── .gitignore
@@ -87,132 +87,8 @@ Do not create application directories yet.
 
 ---
 
-# PHASE 1 — Prepare the development environment
-
-## Task 1.1 — Verify Linux environment
-
-Check the operating system and available resources.
-
-Run:
-
-```bash
-uname -a
-free -h
-df -h
-nproc
-```
-
-Acceptance criteria:
-
-- Operating system is Linux.
-- Available RAM and disk space are understood.
-- Docker resource usage can be monitored.
-
-## Task 1.2 — Install Docker Engine
-
-Install Docker Engine using the official instructions for the Linux distribution.
-
-Do not use an outdated installation tutorial.
-
-Official documentation:
-
-https://docs.docker.com/engine/install/
-
-Verify:
-
-```bash
-docker --version
-sudo docker run --rm hello-world
-```
-
-Acceptance criteria:
-
-- Docker Engine is installed.
-- A test container starts successfully.
-- Docker can download and run images.
-
-## Task 1.3 — Install Docker Compose
-
-Install or verify the Docker Compose plugin.
-
-Official documentation:
-
-https://docs.docker.com/compose/install/linux/
-
-Verify:
-
-```bash
-docker compose version
-```
-
-Acceptance criteria:
-
-- `docker compose` works.
-- Compose is available as a Docker CLI plugin.
-
-## Task 1.4 — Configure Docker permissions
-
-Configure Docker access for the development user if appropriate.
-
-Verify whether this works without `sudo`:
-
-```bash
-docker ps
-```
-
-Important: membership in the Docker group grants privileges comparable to root. Understand this security implication before adding a user to that group.
-
-Acceptance criteria:
-
-- Docker commands can be executed using the chosen permission model.
-- The permission model is documented.
-
-## Task 1.5 — Create the Git repository
-
-Create the project directory:
-
-```bash
-mkdir stock-market-data-platform
-cd stock-market-data-platform
-git init
-```
-
-Create the initial directory structure.
-
-Add the previously prepared `.github/copilot-instructions.md` file.
-
-Acceptance criteria:
-
-- Git repository exists.
-- Directory structure is created.
-- Copilot instructions are in the correct location.
-
----
-
 # PHASE 2 — Establish repository configuration
 
-## Task 2.1 — Create `.gitignore`
-
-Include at least:
-
-- `.env`
-- Python virtual environments.
-- Python cache files.
-- Test cache files.
-- IDE-specific files where appropriate.
-- Local temporary files.
-- Generated logs.
-- Local data directories that should not be committed.
-
-Do not ignore source configuration or documentation.
-
-Acceptance criteria:
-
-```bash
-git status --short
-```
-
-must not show `.env` or local secret files as trackable files.
 
 ## Task 2.2 — Create `.dockerignore`
 
@@ -370,7 +246,7 @@ Select compatible, maintained versions of:
 - PostgreSQL.
 - MinIO.
 
-Check the official documentation and image sources.
+Check the official documentation and image sources. Choose latest maintained compatible versions.
 
 Do not use `latest`.
 

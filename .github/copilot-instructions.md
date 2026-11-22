@@ -81,7 +81,7 @@ Keep resource consumption reasonable. Prefer simple, maintainable solutions over
 - Document non-obvious technical decisions and important trade-offs.
 - Do not describe planned functionality as implemented.
 - Prefer updating existing documentation over creating redundant documents.
-- After completing task update `docs/ARCHITECTURE.md` with logic summary, keep it short.
+- If important logic or architecture was changed, update `docs/architecture.md` with summary, keep it short. Don't update in case of config or UI changes.
 
 ## GitHub Copilot Agent Guidelines
 
