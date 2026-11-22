@@ -856,6 +856,8 @@ Every script must:
 
 ## Task 10.1 — Create `start.sh`
 
+**Status: COMPLETED**
+
 Expected behavior:
 
 - Start the complete infrastructure.
@@ -873,6 +875,8 @@ works from the repository root and from another working directory.
 
 ## Task 10.2 — Create `stop.sh`
 
+**Status: COMPLETED**
+
 Expected behavior:
 
 - Stop services.
@@ -889,6 +893,8 @@ stops the services without deleting data.
 
 ## Task 10.3 — Create `status.sh`
 
+**Status: COMPLETED**
+
 Expected behavior:
 
 - Show service status.
@@ -904,6 +910,8 @@ Acceptance criteria:
 provides a readable infrastructure overview.
 
 ## Task 10.4 — Create `logs.sh`
+
+**Status: COMPLETED**
 
 Expected behavior:
 
@@ -924,6 +932,8 @@ Acceptance criteria:
 - Logs can be inspected for individual services and the full infrastructure.
 
 ## Task 10.5 — Create `reset.sh`
+
+**Status: COMPLETED**
 
 This is a destructive operation.
 

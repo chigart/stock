@@ -46,6 +46,22 @@ Kafka, ClickHouse, and PostgreSQL persist data in the `kafka_data`,
 `down` followed by `up -d` recreates containers and the network while retaining
 these volumes.
 
+## Operational scripts
+
+The scripts under `scripts/` can be run from any working directory:
+
+```bash
+./scripts/start.sh
+./scripts/status.sh
+./scripts/logs.sh clickhouse
+./scripts/logs.sh --follow kafka
+./scripts/stop.sh
+```
+
+`start.sh` waits for every service to become healthy. `stop.sh` preserves
+volumes. `reset.sh` is destructive: it requires an interactive confirmation
+before removing the infrastructure's named volumes.
+
 ## ClickHouse
 
 ClickHouse is limited to 1.5 GiB of container memory. Its global server
