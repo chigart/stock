@@ -90,6 +90,8 @@ Do not create application directories yet.
 
 ## Task 2.2 — Create `.dockerignore`
 
+**Status: COMPLETED**
+
 Exclude unnecessary files from Docker build contexts.
 
 Include:
@@ -107,6 +109,8 @@ Acceptance criteria:
 - The Docker build context will not accidentally include secrets or unnecessary local files.
 
 ## Task 2.3 — Create `.env.example`
+
+**Status: COMPLETED**
 
 Create a root-level `.env.example`.
 
@@ -154,6 +158,8 @@ Acceptance criteria:
 
 ## Task 2.4 — Create local `.env`
 
+**Status: COMPLETED**
+
 Copy the example:
 
 ```bash
@@ -171,6 +177,8 @@ Acceptance criteria:
 - Compose can load the environment variables.
 
 ## Task 2.5 — Validate repository configuration
+
+**Status: COMPLETED**
 
 Run:
 
@@ -191,6 +199,8 @@ Acceptance criteria:
 # PHASE 3 — Design the Docker Compose infrastructure
 
 ## Task 3.1 — Create the Compose file
+
+**Status: COMPLETED**
 
 Create:
 
@@ -228,6 +238,8 @@ must succeed.
 
 ## Task 3.2 — Choose and pin image versions
 
+**Status: COMPLETED**
+
 Select compatible, maintained versions of:
 
 - Apache Kafka.
@@ -247,6 +259,8 @@ Acceptance criteria:
 - Image versions are documented.
 
 ## Task 3.3 — Define the Docker network
+
+**Status: COMPLETED**
 
 Create a dedicated network for the infrastructure.
 
@@ -269,6 +283,8 @@ Acceptance criteria:
 - No application configuration relies on container IP addresses.
 
 ## Task 3.4 — Define persistent volumes
+
+**Status: COMPLETED**
 
 Create named volumes:
 
