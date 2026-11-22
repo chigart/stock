@@ -40,6 +40,28 @@ The HTTP and native ports are bound to the local host only. Connect from the
 host through `localhost:8123` or `localhost:9000`, and from other Compose
 services through `clickhouse:9000`.
 
+## PostgreSQL
+
+The PostgreSQL image's `POSTGRES_USER` is a bootstrap superuser used only by
+the initialization process. Application connections use
+`POSTGRES_APP_USER` and `POSTGRES_APP_PASSWORD`; that role is explicitly
+non-superuser and cannot create databases or roles. It can connect to
+`POSTGRES_DATABASE`, create objects in the `public` schema, and use objects it
+owns.
+
+The initialization script creates the application database and role when the
+volume is first initialized. As with the image's other initialization scripts,
+it does not run automatically for an existing data volume. It is safe to
+reapply after changing the app password or grants:
+
+```bash
+docker compose -f infrastructure/docker-compose.yml exec postgres \
+  /docker-entrypoint-initdb.d/01-create-app-user.sh
+```
+
+Port 5432 is bound to the local host. Connect from the host through
+`localhost:5432` and from other Compose services through `postgres:5432`.
+
 ## Kafka memory
 
 The Kafka container is limited to 1 GiB, with its JVM heap fixed at 512 MiB

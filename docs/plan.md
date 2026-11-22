@@ -556,6 +556,8 @@ Acceptance criteria:
 
 ## Task 6.1 — Configure PostgreSQL service
 
+**Status: COMPLETED**
+
 Configure one PostgreSQL instance.
 
 Requirements:
@@ -573,6 +575,8 @@ Acceptance criteria:
 - Credentials come from `.env`.
 
 ## Task 6.2 — Create the database and application user
+
+**Status: COMPLETED**
 
 Create an initialization script under:
 
@@ -600,6 +604,8 @@ Acceptance criteria:
 
 ## Task 6.3 — Configure PostgreSQL health check
 
+**Status: COMPLETED**
+
 Use `pg_isready` with the appropriate connection parameters.
 
 Acceptance criteria:
@@ -608,6 +614,8 @@ Acceptance criteria:
 - The health check verifies database availability.
 
 ## Task 6.4 — Start and verify PostgreSQL
+
+**Status: COMPLETED**
 
 Start:
 
