@@ -760,6 +760,8 @@ Acceptance criteria:
 
 ## Task 9.1 — Test Kafka persistence
 
+**Status: COMPLETED**
+
 Create a temporary test topic.
 
 Produce several messages.
@@ -776,6 +778,8 @@ Acceptance criteria:
 
 ## Task 9.2 — Test ClickHouse persistence
 
+**Status: COMPLETED**
+
 Create a temporary test table.
 
 Insert several rows.
@@ -790,6 +794,8 @@ Acceptance criteria:
 
 ## Task 9.3 — Test PostgreSQL persistence
 
+**Status: COMPLETED**
+
 Create a temporary test table.
 
 Insert several rows.
@@ -803,6 +809,8 @@ Acceptance criteria:
 - Table and rows remain available.
 
 ## Task 9.5 — Test full infrastructure restart
+
+**Status: COMPLETED**
 
 Stop all services:
 

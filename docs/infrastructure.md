@@ -41,6 +41,11 @@ docker compose --env-file .env -f infrastructure/docker-compose.yml down
 
 Do not add `-v` unless you intend to remove the named data volumes.
 
+Kafka, ClickHouse, and PostgreSQL persist data in the `kafka_data`,
+`clickhouse_data`, and `postgres_data` named volumes respectively. A normal
+`down` followed by `up -d` recreates containers and the network while retaining
+these volumes.
+
 ## ClickHouse
 
 ClickHouse is limited to 1.5 GiB of container memory. Its global server
