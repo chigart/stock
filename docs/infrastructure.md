@@ -77,6 +77,30 @@ make validate
 `make reset` delegates to the same explicitly confirmed, destructive reset
 script; it does not run as part of startup or shutdown.
 
+## Integration tests
+
+Install the test dependencies in a Python environment, copy `.env.example` to
+`.env`, configure the local service credentials, and start the infrastructure:
+
+```bash
+python -m pip install -r requirements-test.txt
+cp .env.example .env
+make up
+pytest tests/infrastructure -v
+pytest tests/integration -v
+```
+
+Integration test settings are loaded from `.env` and then overridden by
+environment variables. The connection settings are `KAFKA_BOOTSTRAP_SERVERS`,
+`CLICKHOUSE_HOST`, `CLICKHOUSE_HTTP_PORT`, `CLICKHOUSE_DATABASE`,
+`CLICKHOUSE_APP_USER`, `CLICKHOUSE_APP_PASSWORD`, `POSTGRES_HOST`,
+`POSTGRES_PORT`, `POSTGRES_DATABASE`, `POSTGRES_APP_USER`, and
+`POSTGRES_APP_PASSWORD`. Missing required settings are reported as a test
+configuration error. Unreachable services are skipped as unavailable;
+connection, authentication, and functional failures are reported separately.
+Test topics and tables use unique names, and test data is removed after each
+test.
+
 ## ClickHouse
 
 ClickHouse is limited to 1.5 GiB of container memory. Its global server

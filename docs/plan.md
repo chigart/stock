@@ -986,6 +986,8 @@ Acceptance criteria:
 
 # PHASE 12 — Create infrastructure integration tests
 
+**Status: COMPLETED**
+
 Use pytest.
 
 Tests should verify real service behavior rather than only checking that containers exist.

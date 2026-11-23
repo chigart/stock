@@ -1,0 +1,5 @@
+pytest==9.2.0
+python-dotenv==1.2.4
+kafka-python==3.0.13
+clickhouse-connect==1.13.0
+psycopg[binary]==3.3.9
