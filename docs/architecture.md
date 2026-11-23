@@ -1,0 +1,53 @@
+# Architecture overview
+
+## Current system
+
+The repository currently provides a local Docker Compose foundation for three
+data services:
+
+```text
+Host tools and integration tests
+       |             |              |
+       v             v              v
+ Kafka broker   ClickHouse      PostgreSQL
+       \             |              /
+        +---- Compose bridge network-+
+```
+
+- **Kafka** is the event-streaming broker. It is configured in single-node
+  KRaft mode and persists broker data in a named volume.
+- **ClickHouse** is the analytical database for future market-data
+  aggregations and query workloads. Its application account is restricted to
+  the configured database.
+- **PostgreSQL** is the transactional relational database for future
+  application and simulator state. Its application role is a non-superuser
+  limited to the configured database and its `public` schema.
+
+These services are currently operated and tested directly. The repository does
+not yet include a market-data ingestion application, backend API, frontend,
+Spark jobs, or Airflow orchestration.
+
+## Planned data flow
+
+The intended future pipeline is to ingest market events, preserve and publish
+them through Kafka, process streaming or historical batches, and persist
+derived analytical datasets for querying. Raw source data should be retained
+where practical so that processing can be replayed and historical backfills
+can be reproduced. This pipeline is planned; it is not implemented by the
+current Compose stack.
+
+PostgreSQL and ClickHouse have separate responsibilities: PostgreSQL is
+reserved for transactional application state, while ClickHouse is intended
+for analytical workloads. They are not interchangeable stores for the same
+workload.
+
+## Local deployment
+
+Docker Compose runs the services on a project bridge network and stores their
+persistent data in named Docker volumes. Ports are published to the local
+machine for development and integration testing. Credentials are supplied by
+the untracked `.env` file, created from `.env.example`. The stack requires no
+cloud services or paid hosting.
+
+See the [infrastructure guide](infrastructure.md) for service versions,
+configuration, resource limits, and operating procedures.

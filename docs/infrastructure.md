@@ -14,6 +14,55 @@ The selected tags are recorded in
 [`infrastructure/docker-compose.yml`](../infrastructure/docker-compose.yml).
 Update them deliberately after checking release support and compatibility.
 
+## Network, ports, and persistent storage
+
+Compose connects the services to a user-defined bridge network named
+`infrastructure` (Compose may prefix the runtime resource with the project
+name). Services resolve each other by service name on that network. Published
+ports allow local host tools and tests to connect:
+
+| Service | Host port(s) | Container port(s) | Purpose |
+|---|---:|---:|---|
+| Kafka | `KAFKA_HOST_PORT` (default `9092`) | `9094` | External Kafka listener |
+| ClickHouse | `CLICKHOUSE_HTTP_PORT` (`8123`), `CLICKHOUSE_NATIVE_PORT` (`9000`) | `8123`, `9000` | HTTP and native clients |
+| PostgreSQL | `POSTGRES_PORT` (`5432`) | `5432` | PostgreSQL client connections |
+
+Within Compose, use `kafka:9092` for Kafka's internal listener,
+`clickhouse:8123` or `clickhouse:9000` for ClickHouse, and `postgres:5432` for
+PostgreSQL. ClickHouse and PostgreSQL host ports bind to `127.0.0.1`; Kafka's
+published listener binds to the host port configured above.
+
+The `kafka_data`, `clickhouse_data`, and `postgres_data` named volumes hold
+service data under the Compose project. Normal shutdown preserves these
+volumes. The reset operation removes them and is destructive.
+
+## Environment and credentials
+
+Copy `.env.example` to `.env` and replace its password placeholders before
+starting the services. Compose and the operational scripts read this file;
+never commit it or put real credentials in documentation.
+
+| Variable(s) | Purpose |
+|---|---|
+| `PROJECT_ENV`, `TZ` | Environment label applied to containers and service timezone |
+| `KAFKA_HOST_PORT` | Host port for the external Kafka listener |
+| `KAFKA_BOOTSTRAP_SERVERS` | Kafka host endpoint used by integration tests; keep it aligned with the published port |
+| `KAFKA_INTERNAL_LISTENER`, `KAFKA_EXTERNAL_LISTENER` | Kafka advertised addresses for Compose clients and host clients |
+| `KAFKA_BROKER_ID`, `KAFKA_CLUSTER_ID`, `KAFKA_CONTROLLER_QUORUM_VOTERS` | Single-node KRaft identity and controller configuration |
+| `CLICKHOUSE_HOST`, `CLICKHOUSE_HTTP_PORT`, `CLICKHOUSE_NATIVE_PORT` | Host connection settings |
+| `CLICKHOUSE_DATABASE` | Application database |
+| `CLICKHOUSE_USER`, `CLICKHOUSE_PASSWORD` | Bootstrap account used during server initialization |
+| `CLICKHOUSE_APP_USER`, `CLICKHOUSE_APP_PASSWORD` | Restricted application/test account |
+| `POSTGRES_HOST`, `POSTGRES_PORT` | Host connection settings |
+| `POSTGRES_DATABASE` | Application database |
+| `POSTGRES_USER`, `POSTGRES_PASSWORD` | Bootstrap superuser used during initialization |
+| `POSTGRES_APP_USER`, `POSTGRES_APP_PASSWORD` | Non-superuser application/test account |
+
+Bootstrap credentials are distinct from application credentials. Applications
+and tests should use the `*_APP_USER` and `*_APP_PASSWORD` settings, not the
+bootstrap accounts. Test connection settings can be overridden with process
+environment variables; see [Integration tests](#integration-tests).
+
 ## Starting and checking the integrated stack
 
 Start all services and inspect their health:
@@ -76,6 +125,21 @@ make validate
 
 `make reset` delegates to the same explicitly confirmed, destructive reset
 script; it does not run as part of startup or shutdown.
+
+## Health checks and resource limits
+
+Compose reports services healthy only after their service-specific health
+checks succeed:
+
+- Kafka lists topics through its internal broker listener.
+- ClickHouse authenticates as the application user and executes `SELECT 1`.
+- PostgreSQL verifies database readiness and executes `SELECT 1` as the
+  application role.
+
+Kafka has a 1 GiB memory limit and a fixed 512 MiB JVM heap. ClickHouse has a
+1.5 GiB container limit, a 1.2 GB global server allocation limit, and an
+800 MB default per-query limit. PostgreSQL has a 512 MiB memory limit. The
+combined configured container ceiling is 3 GiB.
 
 ## Integration tests
 

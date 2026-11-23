@@ -1,1 +1,130 @@
-# stock
+# Stock market data platform
+
+A local financial market data platform and trading simulator. The current
+repository milestone provides a Docker Compose infrastructure foundation with
+Kafka, ClickHouse, and PostgreSQL. Application services, market-data ingestion,
+and Spark/Airflow processing are future work; they are not yet provided by the
+running stack.
+
+## Prerequisites
+
+- Linux or another Docker-compatible local development environment.
+- Docker Engine with the Docker Compose v2 plugin.
+- GNU Make.
+- Python 3 and pip (only needed to run the integration tests).
+
+The Compose services have a combined configured memory ceiling of 3 GiB.
+
+## Installation and environment setup
+
+From the repository root, create a local environment file:
+
+```bash
+cp .env.example .env
+```
+
+Edit `.env` and replace all `replace_with_...` password placeholders with
+unique local credentials. The file contains bootstrap credentials and
+application credentials for ClickHouse and PostgreSQL. Keep `.env` private; it
+is ignored by Git. See [the infrastructure guide](docs/infrastructure.md) for
+the setting descriptions, service ports, and credential roles.
+
+Validate the Compose configuration before starting services:
+
+```bash
+make validate
+```
+
+## Starting and checking infrastructure
+
+Start the services and wait for their health checks:
+
+```bash
+make up
+make status
+```
+
+The services are Kafka, ClickHouse, and PostgreSQL. Host connections use
+`localhost` by default. See [the architecture overview](docs/architecture.md)
+and [infrastructure guide](docs/infrastructure.md) for service roles and
+endpoints.
+
+## Logs
+
+Show logs for all services or one service:
+
+```bash
+make logs
+make logs-kafka
+make logs-clickhouse
+make logs-postgres
+```
+
+To follow logs continuously, use the scripts directly:
+
+```bash
+./scripts/logs.sh --follow
+./scripts/logs.sh --follow kafka
+```
+
+## Integration tests
+
+Install the pinned test dependencies and run the test suites:
+
+```bash
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install -r requirements-test.txt
+python -m pytest tests/infrastructure -v
+python -m pytest tests/integration -v
+```
+
+Start the infrastructure with `make up` before running integration tests.
+Their connection settings come from `.env` and can be overridden by
+environment variables. The tests create isolated Kafka topics and temporary
+database tables, then clean up their test data. See
+[the integration test setup](docs/infrastructure.md#integration-tests) for
+details.
+
+## Stopping infrastructure
+
+Stop containers without deleting persistent data:
+
+```bash
+make down
+```
+
+The Kafka, ClickHouse, and PostgreSQL named volumes are preserved. Run
+`make up` again to restart the stack.
+
+## Resetting infrastructure
+
+Reset is destructive: it removes the named data volumes, including persisted
+Kafka topics and ClickHouse/PostgreSQL records. It is never part of normal
+startup or shutdown. To reset, run:
+
+```bash
+make reset
+```
+
+Read the warning and type `DELETE ALL DATA` when prompted. Without that exact
+interactive confirmation, the reset is cancelled and data is left untouched.
+
+## Troubleshooting
+
+- **Missing `.env` or required settings:** copy `.env.example` to `.env`,
+  replace the password placeholders, and run `make validate`.
+- **Docker daemon unavailable:** start Docker Engine and verify
+  `docker info` succeeds, then retry `make up`.
+- **Port already in use:** stop the process using the conflicting port, or
+  change the corresponding host port in `.env`. Keep
+  `KAFKA_BOOTSTRAP_SERVERS` aligned with `KAFKA_HOST_PORT`.
+- **A service does not become healthy:** inspect `make status` and the
+  service-specific logs (for example `make logs-postgres`) before retrying.
+- **Authentication fails after changing credentials:** initialization scripts
+  run automatically only when a service initializes an empty data volume.
+  Follow the safe reinitialization instructions in the
+  [infrastructure guide](docs/infrastructure.md#clickhouse) or its
+  [PostgreSQL section](docs/infrastructure.md#postgresql). A full `make reset`
+  also reinitializes all services, but permanently deletes their persisted
+  data.
