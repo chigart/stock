@@ -62,6 +62,21 @@ The scripts under `scripts/` can be run from any working directory:
 volumes. `reset.sh` is destructive: it requires an interactive confirmation
 before removing the infrastructure's named volumes.
 
+The root `Makefile` provides equivalent shortcuts and a Compose configuration
+check:
+
+```bash
+make help
+make up
+make status
+make logs-clickhouse
+make down
+make validate
+```
+
+`make reset` delegates to the same explicitly confirmed, destructive reset
+script; it does not run as part of startup or shutdown.
+
 ## ClickHouse
 
 ClickHouse is limited to 1.5 GiB of container memory. Its global server

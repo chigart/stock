@@ -954,6 +954,8 @@ Acceptance criteria:
 
 # PHASE 11 — Add a Makefile
 
+**Status: COMPLETED**
+
 Create root-level `Makefile`.
 
 Provide convenient targets:
