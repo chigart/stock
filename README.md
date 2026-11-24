@@ -97,6 +97,25 @@ The command is safe to repeat: it creates missing topics, preserves existing
 topics, and reports any configuration mismatch without changing their
 partition counts or deleting data.
 
+Synthetic trade, quote, and bar events can be generated without Kafka. The
+generator defaults to artificial AAPL, MSFT, and NVDA instruments; configure
+instruments and a seed to reproduce event values and IDs:
+
+```python
+from datetime import datetime, timezone
+from stock_market_platform.synthetic import SyntheticMarketDataGenerator
+
+generator = SyntheticMarketDataGenerator(seed=42)
+events = generator.generate_events(
+    start_time=datetime.now(timezone.utc),
+    count=9,
+)
+```
+
+Generated values are artificial and must not be presented as real market data.
+See [the market event contracts](docs/kafka/event-contracts.md) for the event
+schemas.
+
 ## Integration tests
 
 Copy `.env.example` to `.env`, configure local service credentials, start

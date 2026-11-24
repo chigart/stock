@@ -24,11 +24,12 @@ Host tools and integration tests
   limited to the configured database and its `public` schema.
 
 These services are currently operated and tested directly. The repository does
-not yet include a market-data ingestion pipeline, backend API, frontend, Spark
-jobs, or Airflow orchestration. The Python application package provides
-environment-configured Kafka connectivity and topic management, plus versioned
-Pydantic contracts and shared JSON serialization for trade, quote, and bar
-events.
+not yet include a market-data ingestion pipeline, Kafka producer, backend API,
+frontend, Spark jobs, or Airflow orchestration. The Python application package
+provides a deterministic, seeded synthetic event generator, versioned Pydantic
+contracts and shared JSON serialization for trade, quote, and bar events, plus
+environment-configured Kafka connectivity and topic management. Synthetic
+events are artificial test/development data, not real market prices.
 
 The market topics (`market.trades`, `market.quotes`, and `market.bars`) are
 created with three partitions, replication factor one, delete cleanup, and
