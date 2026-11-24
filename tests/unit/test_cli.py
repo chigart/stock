@@ -21,3 +21,35 @@ def test_main_reports_kafka_connection_errors(
     assert capsys.readouterr().err == (
         "Kafka connection check failed: broker unavailable\n"
     )
+
+
+def test_main_initializes_topics(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(cli, "load_settings", KafkaSettings)
+    monkeypatch.setattr(
+        cli,
+        "initialize_topics",
+        lambda _admin: (("market.trades", True), ("market.quotes", False)),
+    )
+
+    assert cli.main(["topics", "init"]) == 0
+    assert capsys.readouterr().out == (
+        "Created topic market.trades\nVerified existing topic market.quotes\n"
+    )
+
+
+def test_main_reports_topic_initialization_errors(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(cli, "load_settings", KafkaSettings)
+
+    def fail_initialization(_admin: object) -> None:
+        raise cli.TopicConfigurationError("configuration mismatch")
+
+    monkeypatch.setattr(cli, "initialize_topics", fail_initialization)
+
+    assert cli.main(["topics", "init"]) == 1
+    assert capsys.readouterr().err == (
+        "Kafka topic initialization failed: configuration mismatch\n"
+    )

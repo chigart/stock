@@ -87,6 +87,16 @@ start Kafka with `make up`, then run:
 python -m stock_market_platform
 ```
 
+Initialize the required market topics after Kafka is running:
+
+```bash
+python -m stock_market_platform topics init
+```
+
+The command is safe to repeat: it creates missing topics, preserves existing
+topics, and reports any configuration mismatch without changing their
+partition counts or deleting data.
+
 ## Integration tests
 
 Copy `.env.example` to `.env`, configure local service credentials, start
