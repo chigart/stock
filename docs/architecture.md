@@ -25,9 +25,10 @@ Host tools and integration tests
 
 These services are currently operated and tested directly. The repository does
 not yet include a market-data ingestion pipeline, backend API, frontend, Spark
-jobs, or Airflow orchestration. A small Python application package is available for environment-configured
-Kafka broker connectivity checks and safe initialization of the initial market
-topics.
+jobs, or Airflow orchestration. The Python application package provides
+environment-configured Kafka connectivity and topic management, plus versioned
+Pydantic contracts and shared JSON serialization for trade, quote, and bar
+events.
 
 The market topics (`market.trades`, `market.quotes`, and `market.bars`) are
 created with three partitions, replication factor one, delete cleanup, and
