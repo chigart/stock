@@ -14,6 +14,17 @@ class KafkaSettings(BaseModel):
     bootstrap_servers: str = Field(default="localhost:9092", min_length=1)
     client_id: str = Field(default="stock-market-platform", min_length=1)
 
+    @property
+    def producer_config(self) -> dict[str, str | bool | int]:
+        return {
+            "bootstrap.servers": self.bootstrap_servers,
+            "client.id": self.client_id,
+            "acks": "all",
+            "enable.idempotence": True,
+            "retries": 5,
+            "max.in.flight.requests.per.connection": 5,
+        }
+
 
 def load_settings(
     environment: Mapping[str, str] | None = None,

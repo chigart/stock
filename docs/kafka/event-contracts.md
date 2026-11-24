@@ -106,3 +106,15 @@ validation failures are rejected rather than silently coerced.
 When a contract changes incompatibly, introduce a new schema version and an
 explicit model/decoder for that version. Do not reinterpret version 1 payloads
 in place; consumers must be able to reject versions they do not support.
+
+## Kafka routing and keys
+
+The producer routes trades to `market.trades`, quotes to `market.quotes`, and
+bars to `market.bars`. It uses the uppercased, whitespace-trimmed symbol as
+the Kafka key. Events for the same normalized symbol therefore map
+consistently to a partition, where Kafka preserves ordering. There is no
+global ordering guarantee across partitions.
+
+The producer requests `acks=all`, enables idempotence, and retries failed
+requests. The local topics use replication factor one, so these acknowledgments
+do not provide broker-level redundancy.

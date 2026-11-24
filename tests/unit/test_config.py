@@ -9,6 +9,24 @@ def test_kafka_settings_model_validates_and_defaults() -> None:
 
     assert settings.bootstrap_servers == "localhost:9092"
     assert settings.client_id == "stock-market-platform"
+    assert settings.producer_config == {
+        "bootstrap.servers": "localhost:9092",
+        "client.id": "stock-market-platform",
+        "acks": "all",
+        "enable.idempotence": True,
+        "retries": 5,
+        "max.in.flight.requests.per.connection": 5,
+    }
+
+
+def test_producer_config_uses_centralized_connection_settings() -> None:
+    settings = KafkaSettings(
+        bootstrap_servers="broker.example:19092",
+        client_id="unit-test-client",
+    )
+
+    assert settings.producer_config["bootstrap.servers"] == "broker.example:19092"
+    assert settings.producer_config["client.id"] == "unit-test-client"
 
 
 def test_kafka_settings_rejects_empty_values() -> None:

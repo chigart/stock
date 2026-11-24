@@ -97,6 +97,26 @@ The command is safe to repeat: it creates missing topics, preserves existing
 topics, and reports any configuration mismatch without changing their
 partition counts or deleting data.
 
+Publish synthetic trade, quote, or bar events after initializing the topics:
+
+```bash
+python -m stock_market_platform produce \
+  --type trade \
+  --count 100 \
+  --rate 10 \
+  --seed 42 \
+  --symbols AAPL,MSFT
+```
+
+`--rate` is the maximum event generation rate in events per second.
+`--symbols` accepts a comma-separated list; symbols not in the built-in
+synthetic instrument set use generic artificial price and quantity bounds.
+The producer uses `acks=all`, idempotence, and retries. With the local
+single-broker topic configuration, acknowledgements do not provide broker
+redundancy. Message keys are uppercased symbols, so an instrument's events map
+consistently to a partition; ordering is per partition, not global across
+partitions.
+
 Synthetic trade, quote, and bar events can be generated without Kafka. The
 generator defaults to artificial AAPL, MSFT, and NVDA instruments; configure
 instruments and a seed to reproduce event values and IDs:

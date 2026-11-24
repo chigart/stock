@@ -23,13 +23,13 @@ Host tools and integration tests
   application and simulator state. Its application role is a non-superuser
   limited to the configured database and its `public` schema.
 
-These services are currently operated and tested directly. The repository does
-not yet include a market-data ingestion pipeline, Kafka producer, backend API,
-frontend, Spark jobs, or Airflow orchestration. The Python application package
+These services are currently operated and tested directly. The Python package
 provides a deterministic, seeded synthetic event generator, versioned Pydantic
-contracts and shared JSON serialization for trade, quote, and bar events, plus
-environment-configured Kafka connectivity and topic management. Synthetic
-events are artificial test/development data, not real market prices.
+contracts and shared JSON serialization for trade, quote, and bar events,
+environment-configured Kafka connectivity and topic management, and a
+reliable Kafka producer with delivery reporting. Synthetic events are
+artificial test/development data, not real market prices. A backend API,
+frontend, Spark jobs, and Airflow orchestration are not implemented.
 
 The market topics (`market.trades`, `market.quotes`, and `market.bars`) are
 created with three partitions, replication factor one, delete cleanup, and
