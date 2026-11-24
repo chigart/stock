@@ -143,11 +143,14 @@ combined configured container ceiling is 3 GiB.
 
 ## Integration tests
 
-Install the test dependencies in a Python environment, copy `.env.example` to
-`.env`, configure the local service credentials, and start the infrastructure:
+Install the Python application and development dependencies in a virtual
+environment, copy `.env.example` to `.env`, configure the local service
+credentials, and start the infrastructure:
 
 ```bash
-python -m pip install -r requirements-test.txt
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install -e ".[dev]"
 cp .env.example .env
 make up
 pytest tests/infrastructure -v

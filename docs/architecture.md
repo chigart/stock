@@ -24,8 +24,9 @@ Host tools and integration tests
   limited to the configured database and its `public` schema.
 
 These services are currently operated and tested directly. The repository does
-not yet include a market-data ingestion application, backend API, frontend,
-Spark jobs, or Airflow orchestration.
+not yet include a market-data ingestion pipeline, backend API, frontend, Spark
+jobs, or Airflow orchestration. A small Python application package is now
+available for environment-configured Kafka broker connectivity checks.
 
 ## Planned data flow
 

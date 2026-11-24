@@ -11,7 +11,7 @@ running stack.
 - Linux or another Docker-compatible local development environment.
 - Docker Engine with the Docker Compose v2 plugin.
 - GNU Make.
-- Python 3 and pip (only needed to run the integration tests).
+- Python 3.11 or newer and pip.
 
 The Compose services have a combined configured memory ceiling of 3 GiB.
 
@@ -67,19 +67,37 @@ To follow logs continuously, use the scripts directly:
 ./scripts/logs.sh --follow kafka
 ```
 
-## Integration tests
+## Python application
 
-Install the pinned test dependencies and run the test suites:
+Create and activate a virtual environment, then install the application and
+development dependencies:
 
 ```bash
 python3 -m venv .venv
 . .venv/bin/activate
-python -m pip install -r requirements-test.txt
+python -m pip install -e ".[dev]"
+```
+
+The application reads `KAFKA_BOOTSTRAP_SERVERS` and `KAFKA_CLIENT_ID` from the
+environment, with `.env` values used when present and environment variables
+taking precedence. To check the broker connection and display broker metadata,
+start Kafka with `make up`, then run:
+
+```bash
+python -m stock_market_platform
+```
+
+## Integration tests
+
+Copy `.env.example` to `.env`, configure local service credentials, start
+infrastructure, and run the test suites:
+
+```bash
+cp .env.example .env
+make up
 python -m pytest tests/infrastructure -v
 python -m pytest tests/integration -v
 ```
-
-Start the infrastructure with `make up` before running integration tests.
 Their connection settings come from `.env` and can be overridden by
 environment variables. The tests create isolated Kafka topics and temporary
 database tables, then clean up their test data. See
