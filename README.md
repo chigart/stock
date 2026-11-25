@@ -78,6 +78,10 @@ python3 -m venv .venv
 python -m pip install -e ".[dev]"
 ```
 
+Alpaca credentials and feed settings are documented in the
+[Alpaca market-data setup guide](docs/alpaca.md). The settings are optional for
+unrelated commands; the real-time provider adapter is not implemented yet.
+
 The application reads `KAFKA_BOOTSTRAP_SERVERS` and `KAFKA_CLIENT_ID` from the
 environment, with `.env` values used when present and environment variables
 taking precedence. To check the broker connection and display broker metadata,

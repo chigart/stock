@@ -1,0 +1,62 @@
+# Alpaca market-data setup
+
+The project uses the official [`alpaca-py`](https://github.com/alpacahq/alpaca-py)
+SDK (`0.45.0`), whose supported Python range includes this project's Python
+3.11 minimum. The real-time stock client is `StockDataStream` from
+`alpaca.data.live`. This phase adds validated settings only; the WebSocket
+adapter and message handlers are a later implementation phase.
+
+## Credentials and environment
+
+Copy `.env.example` to `.env` and set `ALPACA_API_KEY` and
+`ALPACA_SECRET_KEY` using the key pair from the Alpaca account. Stock market
+data requires authentication. The Trading API key/secret pair is used for
+stream authentication; do not put credentials in source code or commit `.env`.
+The configuration loader raises a clear error if either credential is absent.
+It is only called when Alpaca settings are explicitly loaded, so unrelated
+commands do not require Alpaca credentials.
+
+The configurable settings are:
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `ALPACA_API_KEY` | (required) | Alpaca API key |
+| `ALPACA_SECRET_KEY` | (required) | Alpaca API secret |
+| `ALPACA_FEED` | `iex` | Requested stock data feed; access errors are not replaced with another feed |
+| `ALPACA_SYMBOLS` | `AAPL,MSFT,NVDA` | Comma-separated stock symbols |
+| `ALPACA_STREAM_MODE` | `live` | Stream mode supported by this configuration |
+| `ALPACA_MAX_SYMBOLS` | `30` | Local maximum configured symbols; must fit the account's subscription |
+
+Symbols are normalized to uppercase. Empty, duplicate, malformed, and
+over-limit symbol lists are rejected before a stream is started.
+
+## Feed and subscription constraints
+
+The current Trading API Basic subscription provides real-time IEX stock data,
+up to 30 WebSocket stock symbols, and historical data limited to the latest
+15 minutes. Most subscriptions permit one active stream connection per
+endpoint. These are account plan limits, not guarantees: confirm the current
+entitlements for the configured Alpaca account. The application defaults its
+local symbol limit to 30 but allows it to be configured; increasing that
+setting does not expand account access. No paid plan is required for the
+initial IEX setup.
+
+The selected feed is passed through as configured. Authentication or
+subscription failures must be surfaced rather than silently switching feeds.
+
+## Stream data and API behavior
+
+`StockDataStream` provides asynchronous callback subscriptions for stock
+trades, quotes, minute bars, and updated bars. Minute bars aggregate trades
+from the previous minute; updated bars can revise a prior minute when late
+trades arrive. Alpaca's stock stream reports trade corrections and cancel/error
+messages with trade subscriptions, so those event types must be preserved by
+ingestion rather than treated as ordinary new trades or discarded.
+
+Official references:
+
+- [Alpaca Market Data API and subscription plans](https://docs.alpaca.markets/us/docs/about-market-data-api)
+- [Alpaca stock WebSocket data](https://docs.alpaca.markets/us/docs/real-time-stock-pricing-data)
+- [Alpaca WebSocket authentication and protocol](https://docs.alpaca.markets/us/docs/streaming-market-data)
+- [alpaca-py real-time data API](https://alpaca.markets/sdks/python/api_reference/data/stock/live.html)
+- [alpaca-py market-data guide](https://alpaca.markets/sdks/python/market_data.html)
