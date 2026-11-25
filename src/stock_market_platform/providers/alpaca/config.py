@@ -9,7 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 PROJECT_ROOT = Path(__file__).resolve().parents[4]
 
-AlpacaFeed = Literal["iex", "sip", "delayed_sip", "otc", "boats", "overnight"]
+AlpacaFeed = Literal["iex", "sip", "delayed_sip", "boats", "overnight"]
 
 
 class AlpacaConfigurationError(ValueError):
@@ -25,6 +25,7 @@ class AlpacaSettings(BaseModel):
     symbols: tuple[str, ...] = ("AAPL", "MSFT", "NVDA")
     stream_mode: Literal["live"] = "live"
     max_symbols: int = Field(default=30, ge=1)
+    connection_timeout_seconds: int = Field(default=10, ge=1, le=120)
 
     @field_validator("symbols", mode="before")
     @classmethod
@@ -92,5 +93,8 @@ def load_alpaca_settings(
                 "ALPACA_STREAM_MODE", "live"
             ).lower(),
             "max_symbols": dotenv_environment.get("ALPACA_MAX_SYMBOLS", "30"),
+            "connection_timeout_seconds": dotenv_environment.get(
+                "ALPACA_CONNECTION_TIMEOUT_SECONDS", "10"
+            ),
         }
     )

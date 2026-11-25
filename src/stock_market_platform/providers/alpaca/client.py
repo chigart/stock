@@ -1,0 +1,233 @@
+import logging
+
+from alpaca.data.enums import DataFeed
+from alpaca.data.live import StockDataStream
+
+from stock_market_platform.providers.alpaca.config import AlpacaFeed, AlpacaSettings
+from stock_market_platform.providers.alpaca.exceptions import (
+    AlpacaAuthenticationError,
+    AlpacaConnectionError,
+    AlpacaFeedError,
+    AlpacaProviderError,
+    AlpacaSubscriptionError,
+)
+from stock_market_platform.providers.alpaca.handlers import (
+    AlpacaMessageHandlers,
+    Clock,
+    MessageSink,
+    utc_now,
+)
+
+logger = logging.getLogger(__name__)
+
+_SUBSCRIPTION_CHANNELS = (
+    "trades",
+    "quotes",
+    "bars",
+    "updatedBars",
+    "corrections",
+    "cancelErrors",
+)
+_DATA_MESSAGE_TYPES = {"t", "q", "b", "u", "c", "x"}
+
+
+class _ManagedStockDataStream(StockDataStream):
+    # alpaca-py logs and consumes control frames; inspect them here to fail closed.
+    def __init__(self, settings: AlpacaSettings) -> None:
+        self._expected_symbols = frozenset(settings.symbols)
+        self._expected_subscriptions = {
+            channel: self._expected_symbols for channel in _SUBSCRIPTION_CHANNELS
+        }
+        self._provider_failure: AlpacaProviderError | None = None
+        self._feed: AlpacaFeed = settings.feed
+        try:
+            feed = DataFeed(settings.feed)
+            super().__init__(
+                api_key=settings.api_key,
+                secret_key=settings.secret_key,
+                raw_data=True,
+                feed=feed,
+                websocket_params={
+                    "open_timeout": settings.connection_timeout_seconds
+                },
+            )
+        except ValueError as error:
+            raise AlpacaFeedError(
+                f"Unsupported Alpaca stock data feed: {settings.feed}"
+            ) from error
+
+    @property
+    def provider_failure(self) -> AlpacaProviderError | None:
+        return self._provider_failure
+
+    def fail(self, error: AlpacaProviderError) -> None:
+        self._record_failure(error)
+
+    def run(self) -> None:
+        try:
+            super().run()
+        except (TimeoutError, OSError) as error:
+            self._record_failure(
+                AlpacaConnectionError(f"Alpaca stream connection failed: {error}")
+            )
+        if self._provider_failure is not None:
+            raise self._provider_failure
+
+    async def _connect(self) -> None:
+        try:
+            await super()._connect()
+        except ValueError as error:
+            self._record_failure(
+                AlpacaConnectionError(
+                    "Alpaca rejected the WebSocket handshake; check the endpoint "
+                    "and account connection limit"
+                )
+            )
+            raise error
+        logger.info("Alpaca WebSocket connection established")
+
+    async def _auth(self) -> None:
+        try:
+            await super()._auth()
+        except ValueError as error:
+            description = str(error)
+            if "subscription" in description.lower() or "feed" in description.lower():
+                failure: AlpacaProviderError = AlpacaFeedError(
+                    f"Alpaca account cannot access feed {self._feed!r}: {description}"
+                )
+            else:
+                failure = AlpacaAuthenticationError(
+                    f"Alpaca WebSocket authentication failed: {description}"
+                )
+            self._record_failure(failure)
+            raise error
+        logger.info("Alpaca WebSocket authentication succeeded")
+
+    async def _dispatch(self, msg: dict[str, object]) -> None:
+        message = msg
+        message_type = message.get("T")
+        if message_type == "error":
+            self._record_failure(self._control_error(message))
+            return
+        if message_type == "subscription":
+            failure = self._validate_subscription_acknowledgement(message)
+            if failure is not None:
+                self._record_failure(failure)
+                return
+            logger.info(
+                "Alpaca subscriptions acknowledged",
+                extra={
+                    "feed": self._feed,
+                    "symbols": sorted(self._expected_symbols),
+                    "channels": list(_SUBSCRIPTION_CHANNELS),
+                },
+            )
+        elif message_type not in _DATA_MESSAGE_TYPES:
+            self._record_failure(
+                AlpacaProviderError(
+                    f"Unexpected Alpaca WebSocket message type: {message_type!r}"
+                )
+            )
+            return
+        await super()._dispatch(message)
+
+    def _record_failure(self, error: AlpacaProviderError) -> None:
+        if self._provider_failure is not None:
+            return
+        self._provider_failure = error
+        logger.error(
+            "Alpaca stream stopping after provider failure: %s",
+            error,
+            extra={"error_type": type(error).__name__},
+        )
+        self.stop()
+
+    def _validate_subscription_acknowledgement(
+        self, message: dict[str, object]
+    ) -> AlpacaSubscriptionError | None:
+        for channel, expected_symbols in self._expected_subscriptions.items():
+            acknowledged = message.get(channel)
+            if not isinstance(acknowledged, list) or not all(
+                isinstance(symbol, str) for symbol in acknowledged
+            ):
+                return AlpacaSubscriptionError(
+                    f"Alpaca acknowledgement omitted subscription channel {channel}"
+                )
+            acknowledged_symbols = set(acknowledged)
+            if acknowledged_symbols != expected_symbols:
+                return AlpacaSubscriptionError(
+                    f"Alpaca acknowledged {channel} symbols "
+                    f"{sorted(acknowledged_symbols)}, expected "
+                    f"{sorted(expected_symbols)}"
+                )
+        return None
+
+    @staticmethod
+    def _control_error(message: dict[str, object]) -> AlpacaProviderError:
+        code = message.get("code")
+        description = message.get("msg", "unspecified provider error")
+        if code == 405:
+            return AlpacaSubscriptionError(
+                f"Alpaca symbol subscription limit exceeded: {description}"
+            )
+        if code == 406:
+            return AlpacaConnectionError(
+                f"Alpaca stream connection limit exceeded: {description}"
+            )
+        if code in (401, 402):
+            return AlpacaAuthenticationError(
+                f"Alpaca rejected stream authentication: {description}"
+            )
+        if code == 409:
+            return AlpacaFeedError(
+                f"Alpaca account does not have access to the configured feed: "
+                f"{description}"
+            )
+        if code == 400:
+            return AlpacaSubscriptionError(
+                f"Alpaca rejected the subscription request: {description}"
+            )
+        return AlpacaProviderError(
+            f"Alpaca WebSocket error (code {code!r}): {description}"
+        )
+
+
+class AlpacaClient:
+    """Configure and run one Alpaca stock-data stream."""
+
+    def __init__(
+        self,
+        settings: AlpacaSettings,
+        sink: MessageSink,
+        clock: Clock = utc_now,
+    ) -> None:
+        self._stream = _ManagedStockDataStream(settings)
+        self._handlers = AlpacaMessageHandlers(
+            settings.feed, sink, self._stream.fail, clock=clock
+        )
+        self._subscribe(settings)
+
+    def _subscribe(self, settings: AlpacaSettings) -> None:
+        symbols = settings.symbols
+        self._stream.subscribe_trades(self._handlers.on_trade, *symbols)
+        self._stream.subscribe_quotes(self._handlers.on_quote, *symbols)
+        self._stream.subscribe_bars(self._handlers.on_minute_bar, *symbols)
+        self._stream.subscribe_updated_bars(self._handlers.on_updated_bar, *symbols)
+        self._stream.register_trade_corrections(self._handlers.on_trade_correction)
+        self._stream.register_trade_cancels(self._handlers.on_trade_cancel)
+        logger.info(
+            "Configured Alpaca stream subscriptions",
+            extra={
+                "feed": settings.feed,
+                "symbols": list(symbols),
+                "channels": ["trades", "quotes", "bars", "updatedBars"],
+                "trade_corrections": True,
+                "trade_cancels": True,
+            },
+        )
+
+    def run(self) -> None:
+        self._stream.run()
+
+    def stop(self) -> None:
+        self._stream.stop()

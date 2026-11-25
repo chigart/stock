@@ -1,0 +1,131 @@
+from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from typing import Literal, TypeAlias
+
+from stock_market_platform.providers.alpaca.config import AlpacaFeed
+from stock_market_platform.providers.alpaca.exceptions import AlpacaMessageError
+
+AlpacaHandlerKind: TypeAlias = Literal[
+    "trade",
+    "quote",
+    "minute_bar",
+    "updated_bar",
+    "trade_correction",
+    "trade_cancel",
+]
+AlpacaMessageType: TypeAlias = Literal[
+    "trade",
+    "quote",
+    "minute_bar",
+    "updated_bar",
+    "trade_correction",
+    "trade_cancellation",
+    "trade_cancel_error",
+]
+
+_HANDLER_CODES: dict[AlpacaHandlerKind, str] = {
+    "trade": "t",
+    "quote": "q",
+    "minute_bar": "b",
+    "updated_bar": "u",
+    "trade_correction": "c",
+    "trade_cancel": "x",
+}
+_MESSAGE_TYPES: dict[AlpacaHandlerKind, AlpacaMessageType] = {
+    "trade": "trade",
+    "quote": "quote",
+    "minute_bar": "minute_bar",
+    "updated_bar": "updated_bar",
+    "trade_correction": "trade_correction",
+    "trade_cancel": "trade_cancellation",
+}
+_REQUIRED_FIELDS: dict[AlpacaMessageType, frozenset[str]] = {
+    "trade": frozenset({"T", "S", "t", "i", "x", "p", "s"}),
+    "quote": frozenset({"T", "S", "t", "bx", "bp", "bs", "ax", "ap", "as"}),
+    "minute_bar": frozenset({"T", "S", "t", "o", "h", "l", "c", "v"}),
+    "updated_bar": frozenset({"T", "S", "t", "o", "h", "l", "c", "v"}),
+    "trade_correction": frozenset({"T", "S", "t", "oi", "ci"}),
+    "trade_cancellation": frozenset({"T", "S", "t", "i", "a"}),
+    "trade_cancel_error": frozenset({"T", "S", "t", "i", "a"}),
+}
+
+
+@dataclass(frozen=True)
+class AlpacaProviderMessage:
+    """A validated provider message with unchanged source fields."""
+
+    provider: Literal["alpaca"]
+    feed: AlpacaFeed
+    message_type: AlpacaMessageType
+    symbol: str
+    provider_event_time: datetime
+    received_at: datetime
+    payload: dict[str, object]
+
+
+def _utc_datetime(value: object, field_name: str) -> datetime:
+    if not isinstance(value, str):
+        raise AlpacaMessageError(f"Alpaca message field {field_name!r} must be a timestamp")
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError as error:
+        raise AlpacaMessageError(
+            f"Alpaca message field {field_name!r} is not a valid timestamp"
+        ) from error
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        raise AlpacaMessageError(
+            f"Alpaca message field {field_name!r} must include a timezone"
+        )
+    return parsed.astimezone(timezone.utc)
+
+
+def map_alpaca_message(
+    payload: Mapping[str, object],
+    *,
+    handler_kind: AlpacaHandlerKind,
+    feed: AlpacaFeed,
+    received_at: datetime,
+) -> AlpacaProviderMessage:
+    """Validate a raw SDK message and add provider and receipt metadata."""
+    expected_code = _HANDLER_CODES[handler_kind]
+    if payload.get("T") != expected_code:
+        raise AlpacaMessageError(
+            f"Expected Alpaca {handler_kind} message code {expected_code!r}"
+        )
+
+    message_type = _MESSAGE_TYPES[handler_kind]
+    if handler_kind == "trade_cancel":
+        action = payload.get("a")
+        if action == "E":
+            message_type = "trade_cancel_error"
+        elif action != "C":
+            raise AlpacaMessageError("Alpaca trade cancel action must be 'C' or 'E'")
+
+    missing_fields = {
+        field
+        for field in _REQUIRED_FIELDS[message_type]
+        if field not in payload or payload[field] is None
+    }
+    if missing_fields:
+        missing = ", ".join(sorted(missing_fields))
+        raise AlpacaMessageError(
+            f"Alpaca {message_type} message is missing required fields: {missing}"
+        )
+
+    symbol = payload.get("S")
+    if not isinstance(symbol, str) or not symbol.strip():
+        raise AlpacaMessageError(f"Alpaca {message_type} message has an invalid symbol")
+
+    if received_at.tzinfo is None or received_at.utcoffset() is None:
+        raise AlpacaMessageError("received_at must include a timezone")
+
+    return AlpacaProviderMessage(
+        provider="alpaca",
+        feed=feed,
+        message_type=message_type,
+        symbol=symbol.strip().upper(),
+        provider_event_time=_utc_datetime(payload["t"], "t"),
+        received_at=received_at.astimezone(timezone.utc),
+        payload=dict(payload),
+    )

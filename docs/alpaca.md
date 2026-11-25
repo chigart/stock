@@ -3,8 +3,9 @@
 The project uses the official [`alpaca-py`](https://github.com/alpacahq/alpaca-py)
 SDK (`0.45.0`), whose supported Python range includes this project's Python
 3.11 minimum. The real-time stock client is `StockDataStream` from
-`alpaca.data.live`. This phase adds validated settings only; the WebSocket
-adapter and message handlers are a later implementation phase.
+`alpaca.data.live`. The adapter uses one configured stream for all symbols and
+hands validated provider messages to an asynchronous ingestion callback. Kafka
+publishing and canonical event conversion remain separate later phases.
 
 ## Credentials and environment
 
@@ -26,9 +27,12 @@ The configurable settings are:
 | `ALPACA_SYMBOLS` | `AAPL,MSFT,NVDA` | Comma-separated stock symbols |
 | `ALPACA_STREAM_MODE` | `live` | Stream mode supported by this configuration |
 | `ALPACA_MAX_SYMBOLS` | `30` | Local maximum configured symbols; must fit the account's subscription |
+| `ALPACA_CONNECTION_TIMEOUT_SECONDS` | `10` | WebSocket connection-open timeout |
 
 Symbols are normalized to uppercase. Empty, duplicate, malformed, and
 over-limit symbol lists are rejected before a stream is started.
+Supported stock-stream feeds are `iex`, `sip`, `delayed_sip`, `boats`, and
+`overnight`; the SDK rejects other feeds for `StockDataStream`.
 
 ## Feed and subscription constraints
 
@@ -43,6 +47,23 @@ initial IEX setup.
 
 The selected feed is passed through as configured. Authentication or
 subscription failures must be surfaced rather than silently switching feeds.
+The SDK's built-in reconnect loop handles transient network interruptions with
+backoff. Its data-staleness timeout remains disabled because a valid symbol can
+be quiet, especially outside regular trading hours.
+
+The adapter checks Alpaca authentication and subscription responses before
+letting the SDK's dispatcher consume them. This is necessary because the pinned
+SDK otherwise logs provider errors without exposing them to the caller. The
+adapter still relies on the SDK for transient reconnects; it does not start a
+second reconnect loop.
+
+`MarketDataIngestion(settings, async_sink).run()` starts the blocking stream;
+`stop()` requests a graceful stop and may be called from another thread. The
+async sink receives an `AlpacaProviderMessage` with the original provider
+payload, feed, event timestamp, and local receipt timestamp. A sink is required
+so messages are never silently discarded. This phase does not yet include a
+Kafka sink or canonical-event conversion; do not treat the callback alone as
+durable storage.
 
 ## Stream data and API behavior
 

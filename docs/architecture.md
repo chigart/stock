@@ -28,12 +28,17 @@ provides a deterministic, seeded synthetic event generator, versioned Pydantic
 contracts and shared JSON serialization for trade, quote, and bar events,
 environment-configured Kafka connectivity and topic management, and a
 reliable Kafka producer with delivery reporting and a manually committing
-Kafka consumer. Producer delivery and consumer processing logs expose topic,
-partition, key, and offset; the consumer also logs group assignment changes for
-local partitioning demonstrations. The consumer supports a controlled
-pre-commit failure for demonstrating at-least-once redelivery. Synthetic
-events are artificial test/development data, not real market prices. A backend API,
-frontend, Spark jobs, and Airflow orchestration are not implemented.
+Kafka consumer. Its Alpaca adapter uses one authenticated `StockDataStream`,
+validates trade, quote, minute-bar, updated-bar, correction, and cancellation
+messages, and passes provider envelopes to an injected ingestion callback.
+Provider messages are not yet published to Kafka or converted to canonical
+events; those contracts and outputs are subsequent milestones. Producer
+delivery and consumer processing logs expose topic, partition, key, and offset;
+the consumer also logs group assignment changes for local partitioning
+demonstrations. The consumer supports a controlled pre-commit failure for
+demonstrating at-least-once redelivery. Synthetic events are artificial
+test/development data, not real market prices. A backend API, frontend, Spark
+jobs, and Airflow orchestration are not implemented.
 
 The market topics (`market.trades`, `market.quotes`, and `market.bars`) are
 created with three partitions, replication factor one, delete cleanup, and
