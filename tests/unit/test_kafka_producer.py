@@ -170,4 +170,5 @@ def test_delivery_callback_identifies_event_ids() -> None:
     with patch("stock_market_platform.kafka.producer.logger") as logger:
         fake.messages[0][3](None, FakeMessage("market.trades"))
 
-    assert logger.info.call_args.kwargs["extra"]["event_id"] == str(event.event_id)
+    assert logger.info.call_args.args[4] == event.symbol.strip().upper()
+    assert logger.info.call_args.args[5] == str(event.event_id)

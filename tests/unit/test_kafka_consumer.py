@@ -1,9 +1,10 @@
 from datetime import datetime, timezone
 from decimal import Decimal
+from typing import cast
 from unittest.mock import patch
 
 import pytest
-from confluent_kafka import KafkaError
+from confluent_kafka import Consumer, KafkaError, TopicPartition
 
 from stock_market_platform.config import KafkaSettings
 from stock_market_platform.events import TradeEvent, serialize_event
@@ -50,14 +51,25 @@ class FakeConsumer:
     def __init__(self, messages: list[FakeMessage]) -> None:
         self.messages = messages
         self.subscribed: list[str] = []
+        self.callbacks: dict[str, object] = {}
+        self.assigned: list[TopicPartition] = []
+        self.unassigned = False
         self.stored = []
         self.commits = 0
         self.closed = False
 
-    def subscribe(self, topics: list[str]) -> None:
+    def subscribe(self, topics: list[str], **callbacks: object) -> None:
         self.subscribed = topics
+        self.callbacks = callbacks
+
+    def assign(self, partitions: list[TopicPartition]) -> None:
+        self.assigned = partitions
+
+    def unassign(self) -> None:
+        self.unassigned = True
 
     def poll(self, timeout: float) -> FakeMessage | None:
+        assert timeout == 0
         if self.messages:
             return self.messages.pop(0)
         return None
@@ -99,12 +111,15 @@ def make_consumer(
     return consumer, fake
 
 
-def test_successful_processing_stores_and_commits_offset() -> None:
+def test_successful_processing_stores_and_commits_offset(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
     event = make_event()
     processed = []
     consumer, fake = make_consumer(
         [FakeMessage(value=serialize_event(event))], processed.append
     )
+    caplog.set_level("INFO")
 
     assert consumer.run(timeout=0) == 0
     assert processed == [event]
@@ -112,6 +127,10 @@ def test_successful_processing_stores_and_commits_offset() -> None:
     assert fake.commits == 1
     assert len(fake.stored) == 1
     assert fake.stored[0].offset == 8
+    assert (
+        "Kafka event consumed: group_id=stock-market-platform "
+        "topic=market.trades partition=1 offset=7 key=AAPL"
+    ) in caplog.text
 
 
 def test_invalid_message_stops_without_storing_or_committing(
@@ -132,7 +151,8 @@ def test_invalid_message_stops_without_storing_or_committing(
 def test_processor_failure_does_not_store_or_commit() -> None:
     event = make_event()
 
-    def fail(_event: object) -> None:
+    def fail(processed_event: object) -> None:
+        assert processed_event == event
         raise RuntimeError("database unavailable")
 
     consumer, fake = make_consumer(
@@ -152,3 +172,28 @@ def test_consumer_configuration_disables_automatic_offsets() -> None:
     assert config["enable.auto.commit"] is False
     assert config["enable.auto.offset.store"] is False
     assert config["auto.offset.reset"] == "earliest"
+
+
+def test_consumer_logs_and_applies_partition_rebalances(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    consumer, fake = make_consumer([])
+    partitions = [
+        TopicPartition("market.trades", 2),
+        TopicPartition("market.trades", 0),
+    ]
+    caplog.set_level("INFO")
+
+    assert fake.callbacks == {
+        "on_assign": consumer._on_assign,
+        "on_revoke": consumer._on_revoke,
+    }
+
+    consumer._on_assign(cast(Consumer, fake), partitions)
+    assert fake.assigned == partitions
+    assert "group_id=stock-market-platform" in caplog.text
+    assert "partitions=market.trades[0],market.trades[2]" in caplog.text
+
+    consumer._on_revoke(cast(Consumer, fake), partitions)
+    assert fake.unassigned
+    assert "Kafka partitions revoked" in caplog.text

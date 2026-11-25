@@ -59,7 +59,11 @@ class KafkaEventProducer:
             key=key,
             value=payload,
             on_delivery=lambda error, message: self._on_delivery(
-                error, message, str(event.event_id), topic
+                error,
+                message,
+                str(event.event_id),
+                topic,
+                event.symbol.strip().upper(),
             ),
         )
         self._submitted += 1
@@ -79,6 +83,7 @@ class KafkaEventProducer:
         message: Message,
         event_id: str,
         topic: str,
+        key: str,
     ) -> None:
         if error is not None:
             self._failed += 1
@@ -96,12 +101,11 @@ class KafkaEventProducer:
 
         self._delivered += 1
         logger.info(
-            "Kafka event delivered",
-            extra={
-                "event_id": event_id,
-                "topic": message.topic(),
-                "partition": message.partition(),
-                "offset": message.offset(),
-                "delivery_status": "success",
-            },
+            "Kafka event delivered: topic=%s partition=%s offset=%s key=%s "
+            "event_id=%s",
+            message.topic(),
+            message.partition(),
+            message.offset(),
+            key,
+            event_id,
         )

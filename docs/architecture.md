@@ -28,8 +28,10 @@ provides a deterministic, seeded synthetic event generator, versioned Pydantic
 contracts and shared JSON serialization for trade, quote, and bar events,
 environment-configured Kafka connectivity and topic management, and a
 reliable Kafka producer with delivery reporting and a manually committing
-Kafka consumer. Synthetic events are artificial test/development data, not
-real market prices. A backend API,
+Kafka consumer. Producer delivery and consumer processing logs expose topic,
+partition, key, and offset; the consumer also logs group assignment changes for
+local partitioning demonstrations. Synthetic events are artificial
+test/development data, not real market prices. A backend API,
 frontend, Spark jobs, and Airflow orchestration are not implemented.
 
 The market topics (`market.trades`, `market.quotes`, and `market.bars`) are

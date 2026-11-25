@@ -150,6 +150,8 @@ events = generator.generate_events(
 Generated values are artificial and must not be presented as real market data.
 See [the market event contracts](docs/kafka/event-contracts.md) for the event
 schemas.
+For runnable partition, consumer-group, and rebalance experiments, see
+[the Kafka partitioning guide](docs/kafka/partitioning-and-consumer-groups.md).
 
 ## Integration tests
 

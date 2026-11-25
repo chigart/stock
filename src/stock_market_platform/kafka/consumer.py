@@ -1,7 +1,7 @@
 """Reliable Kafka consumption for validated market events."""
 
 import logging
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from typing import Any
 
 from confluent_kafka import (
@@ -49,6 +49,7 @@ class KafkaEventConsumer:
         self._consumer = Consumer(settings.consumer_config(group_id))
         self._processor = processor
         self._topics = tuple(topics or ())
+        self._group_id = group_id or settings.group_id
         self._max_messages = max_messages
         self._processed_count = 0
         self._stopped = False
@@ -73,7 +74,48 @@ class KafkaEventConsumer:
         if not selected:
             raise ValueError("At least one Kafka topic is required")
         self._topics = selected
-        self._consumer.subscribe(list(selected))
+        logger.info(
+            "Kafka consumer joining: group_id=%s topics=%s",
+            self._group_id,
+            ",".join(selected),
+        )
+        self._consumer.subscribe(
+            list(selected),
+            on_assign=self._on_assign,
+            on_revoke=self._on_revoke,
+        )
+
+    def _on_assign(
+        self, consumer: Consumer, partitions: Sequence[TopicPartition]
+    ) -> None:
+        assignment = ",".join(
+            f"{partition.topic}[{partition.partition}]"
+            for partition in sorted(
+                partitions, key=lambda item: (item.topic, item.partition)
+            )
+        )
+        logger.info(
+            "Kafka partitions assigned: group_id=%s partitions=%s",
+            self._group_id,
+            assignment or "(none)",
+        )
+        consumer.assign(list(partitions))
+
+    def _on_revoke(
+        self, consumer: Consumer, partitions: Sequence[TopicPartition]
+    ) -> None:
+        assignment = ",".join(
+            f"{partition.topic}[{partition.partition}]"
+            for partition in sorted(
+                partitions, key=lambda item: (item.topic, item.partition)
+            )
+        )
+        logger.info(
+            "Kafka partitions revoked: group_id=%s partitions=%s",
+            self._group_id,
+            assignment or "(none)",
+        )
+        consumer.unassign()
 
     def poll(self, timeout: float = 1.0) -> Message:
         message = self._consumer.poll(timeout)
@@ -178,6 +220,16 @@ class KafkaEventConsumer:
                 self._record_error(exc, topic, partition, offset)
                 return 1
 
+            logger.info(
+                "Kafka event consumed: group_id=%s topic=%s partition=%s "
+                "offset=%s key=%s event_id=%s",
+                self._group_id,
+                topic,
+                partition,
+                offset,
+                key,
+                event.event_id,
+            )
             self._processed_count += 1
 
         return 0
