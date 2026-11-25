@@ -90,12 +90,14 @@ python -m stock_market_platform
 Initialize the required market topics after Kafka is running:
 
 ```bash
-python -m stock_market_platform topics init
+make kafka-topics-init
 ```
 
 The command is safe to repeat: it creates missing topics, preserves existing
 topics, and reports any configuration mismatch without changing their
 partition counts or deleting data.
+Inspect topics with `make kafka-topics-list` and
+`make kafka-topics-describe`.
 
 Consume validated market events with manual offset commits:
 
@@ -118,14 +120,11 @@ pre-commit duplicate-delivery demonstration.
 Publish synthetic trade, quote, or bar events after initializing the topics:
 
 ```bash
-python -m stock_market_platform produce \
-  --type trade \
-  --count 100 \
-  --rate 10 \
-  --seed 42 \
-  --symbols AAPL,MSFT
+make kafka-produce
 ```
 
+The Make target publishes a small deterministic trade batch. To customize the
+event type, count, rate, seed, or symbols, use the Python command directly.
 `--rate` is the maximum event generation rate in events per second.
 `--symbols` accepts a comma-separated list; symbols not in the built-in
 synthetic instrument set use generic artificial price and quantity bounds.
@@ -164,14 +163,19 @@ infrastructure, and run the test suites:
 ```bash
 cp .env.example .env
 make up
-python -m pytest tests/infrastructure -v
-python -m pytest tests/integration -v
+make test-unit
+make test-integration
+make lint
 ```
 Their connection settings come from `.env` and can be overridden by
 environment variables. The tests create isolated Kafka topics and temporary
 database tables, then clean up their test data. See
 [the integration test setup](docs/infrastructure.md#integration-tests) for
 details.
+
+For the full set of Kafka topic, producer, consumer-group, and offset commands,
+see the [local Kafka workflow](docs/kafka/local-workflow.md). The Kafka
+architecture is described in [its architecture guide](docs/kafka/architecture.md).
 
 ## Stopping infrastructure
 
