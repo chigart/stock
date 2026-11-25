@@ -97,6 +97,21 @@ The command is safe to repeat: it creates missing topics, preserves existing
 topics, and reports any configuration mismatch without changing their
 partition counts or deleting data.
 
+Consume validated market events with manual offset commits:
+
+```bash
+python -m stock_market_platform consume \
+  --topics market.trades market.quotes market.bars \
+  --group-id market-data-debug
+```
+
+Use `--max-messages N` for a bounded test run. The consumer disables automatic
+commits and stores/commits offsets only after successful processing. Invalid
+messages stop the process and are not committed. A new consumer group starts
+at the earliest available offset; recovery in an existing group resumes from
+its last committed offset. Reprocessing is expected with at-least-once
+delivery.
+
 Publish synthetic trade, quote, or bar events after initializing the topics:
 
 ```bash

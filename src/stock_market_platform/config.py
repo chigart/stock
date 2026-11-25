@@ -13,6 +13,9 @@ class KafkaSettings(BaseModel):
 
     bootstrap_servers: str = Field(default="localhost:9092", min_length=1)
     client_id: str = Field(default="stock-market-platform", min_length=1)
+    group_id: str = Field(default="stock-market-platform", min_length=1)
+    session_timeout_ms: int = Field(default=45000, ge=1000)
+    max_poll_interval_ms: int = Field(default=300000, ge=1000)
 
     @property
     def producer_config(self) -> dict[str, str | bool | int]:
@@ -23,6 +26,20 @@ class KafkaSettings(BaseModel):
             "enable.idempotence": True,
             "retries": 5,
             "max.in.flight.requests.per.connection": 5,
+        }
+
+    def consumer_config(
+        self, group_id: str | None = None
+    ) -> dict[str, str | bool | int]:
+        return {
+            "bootstrap.servers": self.bootstrap_servers,
+            "client.id": self.client_id,
+            "group.id": group_id or self.group_id,
+            "enable.auto.commit": False,
+            "enable.auto.offset.store": False,
+            "auto.offset.reset": "earliest",
+            "session.timeout.ms": self.session_timeout_ms,
+            "max.poll.interval.ms": self.max_poll_interval_ms,
         }
 
 
@@ -41,4 +58,7 @@ def load_settings(
             "KAFKA_BOOTSTRAP_SERVERS", "localhost:9092"
         ),
         client_id=dotenv_environment.get("KAFKA_CLIENT_ID", "stock-market-platform"),
+        group_id=dotenv_environment.get(
+            "KAFKA_CONSUMER_GROUP_ID", "stock-market-platform"
+        ),
     )

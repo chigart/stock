@@ -12,6 +12,7 @@ from pydantic import ValidationError
 from stock_market_platform.config import load_settings
 from stock_market_platform.events import MarketEvent
 from stock_market_platform.kafka.admin import KafkaAdmin, get_broker_metadata
+from stock_market_platform.kafka.consumer import KafkaEventConsumer
 from stock_market_platform.kafka.producer import KafkaEventProducer
 from stock_market_platform.kafka.topics import (
     TopicConfigurationError,
@@ -151,6 +152,33 @@ def _produce(args: argparse.Namespace) -> int:
     return 1
 
 
+def _consume(args: argparse.Namespace) -> int:
+    logging.basicConfig(level=logging.INFO)
+    consumer: KafkaEventConsumer | None = None
+    try:
+        consumer = KafkaEventConsumer(
+            load_settings(),
+            topics=args.topics,
+            group_id=args.group_id,
+            max_messages=args.max_messages,
+        )
+        return consumer.run(timeout=1.0)
+    except KeyboardInterrupt:
+        if consumer is not None:
+            consumer.stop()
+        print("Kafka consumer stopped gracefully")
+        return 0
+    except (KafkaException, OSError, TimeoutError, ValueError) as exc:
+        print(f"Kafka consumer failed: {exc}", file=sys.stderr)
+        return 1
+    finally:
+        if consumer is not None:
+            try:
+                consumer.close()
+            except Exception as exc:
+                print(f"Kafka consumer close failed: {exc}", file=sys.stderr)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Stock market platform utilities.")
     commands = parser.add_subparsers(dest="command")
@@ -174,10 +202,18 @@ def main(argv: list[str] | None = None) -> int:
         type=_parse_symbols,
         help="comma-separated instrument symbols (default: AAPL,MSFT,NVDA)",
     )
+    consume_parser = commands.add_parser(
+        "consume", help="consume and validate market events from Kafka"
+    )
+    consume_parser.add_argument("--topics", nargs="+", required=True)
+    consume_parser.add_argument("--group-id")
+    consume_parser.add_argument("--max-messages", type=_positive_int)
     args = parser.parse_args(argv)
 
     if args.command == "produce":
         return _produce(args)
+    if args.command == "consume":
+        return _consume(args)
 
     try:
         settings = load_settings()

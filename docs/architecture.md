@@ -27,8 +27,9 @@ These services are currently operated and tested directly. The Python package
 provides a deterministic, seeded synthetic event generator, versioned Pydantic
 contracts and shared JSON serialization for trade, quote, and bar events,
 environment-configured Kafka connectivity and topic management, and a
-reliable Kafka producer with delivery reporting. Synthetic events are
-artificial test/development data, not real market prices. A backend API,
+reliable Kafka producer with delivery reporting and a manually committing
+Kafka consumer. Synthetic events are artificial test/development data, not
+real market prices. A backend API,
 frontend, Spark jobs, and Airflow orchestration are not implemented.
 
 The market topics (`market.trades`, `market.quotes`, and `market.bars`) are
@@ -37,6 +38,13 @@ seven-day retention. This is an initial local development configuration, not
 production capacity planning. Re-running topic initialization preserves
 existing topics and reports configuration mismatches; it never deletes data
 or changes existing partition counts.
+
+The Kafka consumer uses manual offset storage and synchronous commits. An
+invalid record or failed processing stops consumption instead of advancing the
+offset, preserving at-least-once recovery for that record. A commit failure is
+logged and the process stops; it does not claim exactly-once delivery.
+Consumers that use a new group ID start at the earliest available offset,
+while existing groups resume from their committed offsets.
 
 ## Planned data flow
 
