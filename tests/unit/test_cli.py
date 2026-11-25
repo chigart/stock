@@ -181,3 +181,66 @@ def test_produce_command_rejects_invalid_count() -> None:
         cli.main(["produce", "--type", "trade", "--count", "-1"])
 
     assert exc_info.value.code == 2
+
+
+def test_consume_command_enables_pre_commit_failure_simulation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class SimulatedConsumer:
+        def __init__(
+            self,
+            settings: KafkaSettings,
+            topics: list[str],
+            group_id: str,
+            max_messages: int | None,
+            simulate_crash_before_commit: bool,
+        ) -> None:
+            assert settings == KafkaSettings()
+            assert topics == ["market.trades"]
+            assert group_id == "phase9-test"
+            assert max_messages is None
+            assert simulate_crash_before_commit
+            self.closed = False
+
+        def run(self, timeout: float) -> int:
+            assert timeout == 1.0
+            return 1
+
+        def close(self) -> None:
+            self.closed = True
+
+    consumers: list[SimulatedConsumer] = []
+
+    def create_consumer(
+        settings: KafkaSettings,
+        topics: list[str],
+        group_id: str | None,
+        max_messages: int | None,
+        simulate_crash_before_commit: bool,
+    ) -> SimulatedConsumer:
+        assert group_id is not None
+        consumer = SimulatedConsumer(
+            settings,
+            topics,
+            group_id,
+            max_messages,
+            simulate_crash_before_commit,
+        )
+        consumers.append(consumer)
+        return consumer
+
+    monkeypatch.setattr(cli, "load_settings", KafkaSettings)
+    monkeypatch.setattr(cli, "KafkaEventConsumer", create_consumer)
+
+    result = cli.main(
+        [
+            "consume",
+            "--topics",
+            "market.trades",
+            "--group-id",
+            "phase9-test",
+            "--simulate-crash-before-commit",
+        ]
+    )
+    assert result == 1
+    assert consumers[0].closed

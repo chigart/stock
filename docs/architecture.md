@@ -30,8 +30,9 @@ environment-configured Kafka connectivity and topic management, and a
 reliable Kafka producer with delivery reporting and a manually committing
 Kafka consumer. Producer delivery and consumer processing logs expose topic,
 partition, key, and offset; the consumer also logs group assignment changes for
-local partitioning demonstrations. Synthetic events are artificial
-test/development data, not real market prices. A backend API,
+local partitioning demonstrations. The consumer supports a controlled
+pre-commit failure for demonstrating at-least-once redelivery. Synthetic
+events are artificial test/development data, not real market prices. A backend API,
 frontend, Spark jobs, and Airflow orchestration are not implemented.
 
 The market topics (`market.trades`, `market.quotes`, and `market.bars`) are

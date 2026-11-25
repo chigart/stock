@@ -111,6 +111,9 @@ messages stop the process and are not committed. A new consumer group starts
 at the earliest available offset; recovery in an existing group resumes from
 its last committed offset. Reprocessing is expected with at-least-once
 delivery.
+The [Kafka offsets and delivery guide](docs/kafka/offsets-and-delivery.md)
+covers offset inspection, recovery, independent replay, and a controlled
+pre-commit duplicate-delivery demonstration.
 
 Publish synthetic trade, quote, or bar events after initializing the topics:
 

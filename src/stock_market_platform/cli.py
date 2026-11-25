@@ -161,6 +161,7 @@ def _consume(args: argparse.Namespace) -> int:
             topics=args.topics,
             group_id=args.group_id,
             max_messages=args.max_messages,
+            simulate_crash_before_commit=args.simulate_crash_before_commit,
         )
         return consumer.run(timeout=1.0)
     except KeyboardInterrupt:
@@ -208,6 +209,11 @@ def main(argv: list[str] | None = None) -> int:
     consume_parser.add_argument("--topics", nargs="+", required=True)
     consume_parser.add_argument("--group-id")
     consume_parser.add_argument("--max-messages", type=_positive_int)
+    consume_parser.add_argument(
+        "--simulate-crash-before-commit",
+        action="store_true",
+        help="process one event, then exit before storing or committing its offset",
+    )
     args = parser.parse_args(argv)
 
     if args.command == "produce":

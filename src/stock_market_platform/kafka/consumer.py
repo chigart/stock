@@ -45,12 +45,14 @@ class KafkaEventConsumer:
         group_id: str | None = None,
         processor: EventProcessor = process_event,
         max_messages: int | None = None,
+        simulate_crash_before_commit: bool = False,
     ) -> None:
         self._consumer = Consumer(settings.consumer_config(group_id))
         self._processor = processor
         self._topics = tuple(topics or ())
         self._group_id = group_id or settings.group_id
         self._max_messages = max_messages
+        self._simulate_crash_before_commit = simulate_crash_before_commit
         self._processed_count = 0
         self._stopped = False
         self._last_error: Exception | None = None
@@ -196,7 +198,7 @@ class KafkaEventConsumer:
             try:
                 self._processor(event)
                 logger.info(
-                    "Kafka event processing committed",
+                    "Kafka event processed",
                     extra={
                         "event_id": str(event.event_id),
                         "event_type": event.event_type,
@@ -211,6 +213,11 @@ class KafkaEventConsumer:
                 )
             except Exception as exc:
                 self._record_error(exc, topic, partition, offset)
+                return 1
+
+            if self._simulate_crash_before_commit:
+                error = RuntimeError("simulated termination before offset commit")
+                self._record_error(error, topic, partition, offset)
                 return 1
 
             try:

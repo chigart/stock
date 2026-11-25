@@ -165,6 +165,28 @@ def test_processor_failure_does_not_store_or_commit() -> None:
     assert fake.commits == 0
 
 
+def test_simulated_termination_after_processing_does_not_commit_offset() -> None:
+    event = make_event()
+    processed = []
+    fake = FakeConsumer([FakeMessage(value=serialize_event(event))])
+    with patch("stock_market_platform.kafka.consumer.Consumer", return_value=fake):
+        consumer = KafkaEventConsumer(
+            KafkaSettings(),
+            ["market.trades"],
+            processor=processed.append,
+            simulate_crash_before_commit=True,
+        )
+
+    assert consumer.run(timeout=0) == 1
+
+    assert processed == [event]
+    assert consumer.processed_count == 0
+    assert isinstance(consumer.last_error, RuntimeError)
+    assert "simulated termination before offset commit" in str(consumer.last_error)
+    assert fake.stored == []
+    assert fake.commits == 0
+
+
 def test_consumer_configuration_disables_automatic_offsets() -> None:
     config = KafkaSettings(group_id="unit-group").consumer_config()
 
