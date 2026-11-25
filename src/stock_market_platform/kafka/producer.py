@@ -22,6 +22,7 @@ _EVENT_TOPICS = {
     BarEvent: "market.bars",
 }
 
+
 @dataclass(frozen=True)
 class DeliverySummary:
     submitted: int
@@ -101,8 +102,7 @@ class KafkaEventProducer:
 
         self._delivered += 1
         logger.info(
-            "Kafka event delivered: topic=%s partition=%s offset=%s key=%s "
-            "event_id=%s",
+            "Kafka event delivered: topic=%s partition=%s offset=%s key=%s event_id=%s",
             message.topic(),
             message.partition(),
             message.offset(),

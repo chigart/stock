@@ -29,6 +29,9 @@ where = ["src"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src", "."]
+markers = [
+    "integration: tests requiring local infrastructure such as Kafka, PostgreSQL, or ClickHouse",
+]
 
 [tool.ruff]
 line-length = 88

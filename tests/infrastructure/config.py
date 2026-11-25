@@ -106,9 +106,7 @@ def _port(value: str | None, name: str, default: int) -> int:
     try:
         port = int(value)
     except ValueError as exc:
-        raise IntegrationConfigurationError(
-            f"{name} must be an integer port"
-        ) from exc
+        raise IntegrationConfigurationError(f"{name} must be an integer port") from exc
     if not 1 <= port <= 65535:
         raise IntegrationConfigurationError(f"{name} must be between 1 and 65535")
     return port
@@ -116,9 +114,7 @@ def _port(value: str | None, name: str, default: int) -> int:
 
 def _validate_identifier(value: str, name: str) -> None:
     if not _IDENTIFIER_PATTERN.fullmatch(value):
-        raise IntegrationConfigurationError(
-            f"{name} must be a simple SQL identifier"
-        )
+        raise IntegrationConfigurationError(f"{name} must be a simple SQL identifier")
 
 
 def _parse_bootstrap_servers(value: str) -> tuple[tuple[str, int], ...]:
@@ -127,7 +123,10 @@ def _parse_bootstrap_servers(value: str) -> tuple[tuple[str, int], ...]:
         address = server.strip()
         if address.startswith("["):
             closing_bracket = address.find("]")
-            if closing_bracket < 0 or address[closing_bracket + 1 : closing_bracket + 2] != ":":
+            if (
+                closing_bracket < 0
+                or address[closing_bracket + 1 : closing_bracket + 2] != ":"
+            ):
                 raise IntegrationConfigurationError(
                     "KAFKA_BOOTSTRAP_SERVERS must contain host:port addresses"
                 )

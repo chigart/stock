@@ -155,9 +155,7 @@ def test_processor_failure_does_not_store_or_commit() -> None:
         assert processed_event == event
         raise RuntimeError("database unavailable")
 
-    consumer, fake = make_consumer(
-        [FakeMessage(value=serialize_event(event))], fail
-    )
+    consumer, fake = make_consumer([FakeMessage(value=serialize_event(event))], fail)
 
     assert consumer.run(timeout=0) == 1
     assert isinstance(consumer.last_error, RuntimeError)

@@ -7,6 +7,8 @@ from psycopg import sql
 from tests.infrastructure.availability import require_tcp_service
 from tests.infrastructure.config import IntegrationSettings
 
+pytestmark = pytest.mark.integration
+
 
 def test_postgres_application_user_can_create_insert_and_query(
     integration_settings: IntegrationSettings,
@@ -58,9 +60,9 @@ def test_postgres_application_user_can_create_insert_and_query(
                     )
                 )
                 rows = cursor.fetchall()
-            assert rows == [
-                (index, f"value-{index:03d}") for index in range(10)
-            ], "Functional test failure: PostgreSQL returned unexpected records"
+            assert rows == [(index, f"value-{index:03d}") for index in range(10)], (
+                "Functional test failure: PostgreSQL returned unexpected records"
+            )
         except psycopg.OperationalError as exc:
             pytest.fail(f"Connection failure during PostgreSQL operations: {exc}")
         except psycopg.Error as exc:

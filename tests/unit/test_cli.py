@@ -81,21 +81,24 @@ def test_produce_command_publishes_configured_synthetic_events(
     monkeypatch.setattr(cli, "load_settings", KafkaSettings)
     monkeypatch.setattr(cli, "KafkaEventProducer", FakeEventProducer)
 
-    assert cli.main(
-        [
-            "produce",
-            "--type",
-            "trade",
-            "--count",
-            "2",
-            "--rate",
-            "1000",
-            "--seed",
-            "42",
-            "--symbols",
-            "test",
-        ]
-    ) == 0
+    assert (
+        cli.main(
+            [
+                "produce",
+                "--type",
+                "trade",
+                "--count",
+                "2",
+                "--rate",
+                "1000",
+                "--seed",
+                "42",
+                "--symbols",
+                "test",
+            ]
+        )
+        == 0
+    )
 
     assert [event.symbol for event in published] == ["TEST", "TEST"]
     assert [event.source for event in published] == ["synthetic", "synthetic"]

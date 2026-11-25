@@ -47,6 +47,37 @@ def test_common_fields_are_generated_explicit_and_utc() -> None:
     assert first.event_time.utcoffset() == timedelta(0)
 
 
+def test_common_fields_reject_invalid_values_and_extra_fields() -> None:
+    for overrides in (
+        {"event_id": "not-a-uuid"},
+        {"event_type": "quote"},
+        {"schema_version": 2},
+        {"source": "exchange"},
+    ):
+        with pytest.raises(ValidationError):
+            make_trade(**overrides)
+
+    with pytest.raises(ValidationError, match="extra"):
+        TradeEvent.model_validate(
+            {
+                "event_time": EVENT_TIME,
+                "symbol": "AAPL",
+                "trade_id": "trade-1",
+                "price": Decimal("100"),
+                "quantity": Decimal("2"),
+                "exchange": "XNAS",
+                "currency": "USD",
+                "unexpected": "value",
+            }
+        )
+
+
+def test_event_time_is_normalized_to_utc() -> None:
+    event_time = datetime.fromisoformat("2026-01-02T20:30:00+05:00")
+
+    assert make_trade(event_time=event_time).event_time == EVENT_TIME
+
+
 @pytest.mark.parametrize(
     ("overrides", "field"),
     [
@@ -74,6 +105,7 @@ def test_invalid_trades_fail_validation(
         {"bid_size": Decimal("-1")},
         {"ask_size": Decimal("-1")},
         {"ask_price": Decimal("99.99")},
+        {"currency": "US"},
     ],
 )
 def test_invalid_quotes_fail_validation(overrides: dict[str, object]) -> None:
@@ -119,6 +151,7 @@ def make_bar(**overrides: object) -> BarEvent:
         {"low": Decimal("101")},
         {"high": Decimal("98")},
         {"window_end": EVENT_TIME},
+        {"interval": ""},
     ],
 )
 def test_invalid_bars_fail_validation(overrides: dict[str, object]) -> None:
@@ -129,6 +162,9 @@ def test_invalid_bars_fail_validation(overrides: dict[str, object]) -> None:
 def test_naive_event_timestamp_is_rejected() -> None:
     with pytest.raises(ValidationError, match="timezone info"):
         make_trade(event_time=datetime(2026, 1, 2, 15, 30))
+
+    with pytest.raises(ValidationError, match="timezone info"):
+        make_bar(window_start=datetime(2026, 1, 2, 15, 30))
 
 
 def test_serialization_round_trip_preserves_decimal_precision() -> None:
@@ -165,6 +201,10 @@ def test_all_event_models_round_trip(event: MarketEvent) -> None:
 def test_helpers_and_deserializer_reject_invalid_payloads() -> None:
     with pytest.raises(ValueError, match="Invalid event JSON"):
         deserialize_event(b"{")
+    with pytest.raises(ValueError, match="Invalid event JSON"):
+        deserialize_event(b"\xff")
+    with pytest.raises(ValueError, match="must be an object"):
+        deserialize_event(b"[]")
     with pytest.raises(ValueError, match="Unsupported event type"):
         get_event_type(b'{"event_type":"other"}')
     with pytest.raises(ValueError, match="Unsupported schema version"):
@@ -175,7 +215,7 @@ def test_helpers_and_deserializer_reject_invalid_payloads() -> None:
 
 def test_documented_json_examples_validate() -> None:
     documentation = (
-        Path(__file__).parents[2] / "docs" / "kafka" / "event-contracts.md"
+        Path(__file__).parents[3] / "docs" / "kafka" / "event-contracts.md"
     ).read_text()
     examples = [
         block

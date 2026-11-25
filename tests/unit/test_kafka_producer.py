@@ -19,9 +19,7 @@ EVENT_TIME = datetime(2026, 1, 2, 15, 30, tzinfo=timezone.utc)
 
 
 class FakeMessage:
-    def __init__(
-        self, topic: str, partition: int = 2, offset: int = 17
-    ) -> None:
+    def __init__(self, topic: str, partition: int = 2, offset: int = 17) -> None:
         self._topic = topic
         self._partition = partition
         self._offset = offset

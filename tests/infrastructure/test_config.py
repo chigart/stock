@@ -56,9 +56,7 @@ def test_settings_require_application_credentials() -> None:
     environment = complete_environment()
     environment.pop("POSTGRES_APP_PASSWORD")
 
-    with pytest.raises(
-        IntegrationConfigurationError, match="POSTGRES_APP_PASSWORD"
-    ):
+    with pytest.raises(IntegrationConfigurationError, match="POSTGRES_APP_PASSWORD"):
         IntegrationSettings.from_environment(environment)
 
 
@@ -70,9 +68,7 @@ def test_settings_reject_invalid_ports_and_database_identifiers() -> None:
 
     invalid_database = complete_environment()
     invalid_database["CLICKHOUSE_DATABASE"] = "stock-market"
-    with pytest.raises(
-        IntegrationConfigurationError, match="CLICKHOUSE_DATABASE"
-    ):
+    with pytest.raises(IntegrationConfigurationError, match="CLICKHOUSE_DATABASE"):
         IntegrationSettings.from_environment(invalid_database)
 
 

@@ -7,12 +7,16 @@ from clickhouse_connect.driver.exceptions import ClickHouseError
 from tests.infrastructure.availability import require_tcp_service
 from tests.infrastructure.config import IntegrationSettings
 
+pytestmark = pytest.mark.integration
+
 
 def test_clickhouse_application_user_can_create_insert_and_query(
     integration_settings: IntegrationSettings,
 ) -> None:
     settings = integration_settings
-    require_tcp_service("ClickHouse", settings.clickhouse_host, settings.clickhouse_port)
+    require_tcp_service(
+        "ClickHouse", settings.clickhouse_host, settings.clickhouse_port
+    )
 
     try:
         client = clickhouse_connect.get_client(
@@ -32,7 +36,9 @@ def test_clickhouse_application_user_can_create_insert_and_query(
     except OSError as exc:
         pytest.fail(f"Connection failure connecting to ClickHouse: {exc}")
 
-    assert health_result == [(1,)], "Functional test failure: ClickHouse SELECT 1 failed"
+    assert health_result == [(1,)], (
+        "Functional test failure: ClickHouse SELECT 1 failed"
+    )
 
     table = f"integration_test_{uuid4().hex}"
     try:
@@ -47,8 +53,7 @@ def test_clickhouse_application_user_can_create_insert_and_query(
             f"SELECT count(), min(id), max(id) FROM `{table}`"
         ).result_set
         selected_values = client.query(
-            f"SELECT id, value FROM `{table}` "
-            "WHERE id IN (0, 42, 99) ORDER BY id"
+            f"SELECT id, value FROM `{table}` WHERE id IN (0, 42, 99) ORDER BY id"
         ).result_set
         assert count_result == [(100, 0, 99)], (
             "Functional test failure: ClickHouse did not return the expected "

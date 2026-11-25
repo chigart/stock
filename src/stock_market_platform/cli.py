@@ -77,7 +77,9 @@ def _generate_events(
         yield event
 
 
-def _make_generator(seed: int, symbols: tuple[str, ...]) -> SyntheticMarketDataGenerator:
+def _make_generator(
+    seed: int, symbols: tuple[str, ...]
+) -> SyntheticMarketDataGenerator:
     configured = {instrument.symbol: instrument for instrument in DEFAULT_INSTRUMENTS}
     instruments = tuple(
         configured.get(
