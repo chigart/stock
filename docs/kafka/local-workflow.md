@@ -21,8 +21,8 @@ configured by `KAFKA_HOST_PORT`; the Python application defaults to
 
 ## Initialize and inspect topics
 
-Create and verify the three market topics. Initialization can be repeated
-safely:
+Create and verify the market topics and the raw Alpaca topic. Initialization
+can be repeated safely:
 
 ```bash
 make kafka-topics-init
@@ -35,8 +35,10 @@ make kafka-topics-list
 make kafka-topics-describe
 ```
 
-The expected topics are `market.trades`, `market.quotes`, and `market.bars`,
-each with three partitions and replication factor one.
+The expected topics are `market.trades`, `market.quotes`, `market.bars`, and
+`market.raw.alpaca`, each with three partitions and replication factor one.
+All use delete cleanup and seven-day retention. Initialization does not alter
+existing topics; it reports configuration mismatches for manual resolution.
 
 ## Produce and consume events
 

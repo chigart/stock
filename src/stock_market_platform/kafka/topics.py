@@ -40,6 +40,15 @@ MARKET_TOPICS = (
     ),
 )
 
+RAW_ALPACA_TOPIC = TopicDefinition(
+    name="market.raw.alpaca",
+    partitions=3,
+    replication_factor=1,
+    config={"cleanup.policy": "delete", "retention.ms": RETENTION_MS},
+)
+
+REQUIRED_TOPICS = (*MARKET_TOPICS, RAW_ALPACA_TOPIC)
+
 
 class TopicConfigurationError(RuntimeError):
     """Raised when an existing required topic differs from its definition."""
@@ -67,7 +76,7 @@ def initialize_topics(
     initialized: list[tuple[str, bool]] = []
     mismatches: list[str] = []
 
-    for definition in MARKET_TOPICS:
+    for definition in REQUIRED_TOPICS:
         created = False
         if not admin.topic_exists(definition.name):
             created = admin.create_topic(
@@ -78,7 +87,7 @@ def initialize_topics(
             )
         initialized.append((definition.name, created))
 
-    for definition in MARKET_TOPICS:
+    for definition in REQUIRED_TOPICS:
         topic = admin.describe_topic(definition.name)
         actual_config = admin.get_topic_config(definition.name)
 

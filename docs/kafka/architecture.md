@@ -19,12 +19,14 @@ Compose network use the internal listener at `kafka:9092`.
 | `market.trades` | Trade | 3 | 1 |
 | `market.quotes` | Quote | 3 | 1 |
 | `market.bars` | Bar | 3 | 1 |
+| `market.raw.alpaca` | Original Alpaca provider messages | 3 | 1 |
 
-All three topics use delete cleanup and seven-day retention. The topic
+All four topics use delete cleanup and seven-day retention. The topic
 initializer creates missing topics and verifies the configured partition
 count, replication factor, cleanup policy, and retention. It preserves
 existing topics and reports mismatches rather than changing their partition
-counts or deleting records.
+counts or deleting records. The raw topic retains original Alpaca provider
+messages independently from the canonical market topics.
 
 This is an initial local-development configuration, not a production
 availability or capacity guarantee. In particular, replication factor one

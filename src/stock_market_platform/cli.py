@@ -190,7 +190,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     topics_parser = commands.add_parser("topics", help="manage Kafka topics")
     topics_commands = topics_parser.add_subparsers(dest="topics_command", required=True)
-    topics_commands.add_parser("init", help="create and verify required market topics")
+    topics_commands.add_parser("init", help="create and verify required Kafka topics")
     produce_parser = commands.add_parser(
         "produce", help="publish synthetic market events to Kafka"
     )

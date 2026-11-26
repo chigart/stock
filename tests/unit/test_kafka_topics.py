@@ -7,6 +7,8 @@ from confluent_kafka import KafkaError
 from stock_market_platform.kafka.admin import TopicMetadata
 from stock_market_platform.kafka.topics import (
     MARKET_TOPICS,
+    RAW_ALPACA_TOPIC,
+    REQUIRED_TOPICS,
     RETENTION_MS,
     TopicAdmin,
     TopicConfigurationError,
@@ -89,6 +91,17 @@ def test_market_topic_definitions_are_centralized() -> None:
     )
 
 
+def test_raw_alpaca_topic_definition_is_centralized() -> None:
+    assert RAW_ALPACA_TOPIC.name == "market.raw.alpaca"
+    assert RAW_ALPACA_TOPIC.partitions == 3
+    assert RAW_ALPACA_TOPIC.replication_factor == 1
+    assert RAW_ALPACA_TOPIC.config == {
+        "cleanup.policy": "delete",
+        "retention.ms": RETENTION_MS,
+    }
+    assert REQUIRED_TOPICS == (*MARKET_TOPICS, RAW_ALPACA_TOPIC)
+
+
 def test_initialize_topics_creates_then_preserves_existing_topics() -> None:
     fake_admin = FakeKafkaAdmin()
     admin: TopicAdmin = fake_admin
@@ -96,13 +109,14 @@ def test_initialize_topics_creates_then_preserves_existing_topics() -> None:
     first_result = initialize_topics(admin)
     second_result = initialize_topics(admin)
 
-    assert first_result == tuple((topic.name, True) for topic in MARKET_TOPICS)
-    assert second_result == tuple((topic.name, False) for topic in MARKET_TOPICS)
-    assert len(fake_admin.topics) == 3
+    assert first_result == tuple((topic.name, True) for topic in REQUIRED_TOPICS)
+    assert second_result == tuple((topic.name, False) for topic in REQUIRED_TOPICS)
+    assert len(fake_admin.topics) == 4
+    assert set(fake_admin.topics) == {topic.name for topic in REQUIRED_TOPICS}
     first_describe = fake_admin.operations.index("describe:market.trades")
     assert all(
         fake_admin.operations.index(f"create:{topic.name}") < first_describe
-        for topic in MARKET_TOPICS
+        for topic in REQUIRED_TOPICS
     )
 
 
@@ -125,3 +139,12 @@ def test_initialize_topics_reports_existing_configuration_mismatch() -> None:
     message = str(error.value)
     assert "market.trades: expected 3 partitions, found 2" in message
     assert "market.quotes: expected retention.ms=604800000" in message
+
+
+def test_initialize_topics_reports_raw_topic_configuration_mismatch() -> None:
+    admin = FakeKafkaAdmin()
+    initialize_topics(admin)
+    admin.configs["market.raw.alpaca"]["cleanup.policy"] = "compact"
+
+    with pytest.raises(TopicConfigurationError, match="market.raw.alpaca"):
+        initialize_topics(admin)

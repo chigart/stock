@@ -91,15 +91,15 @@ start Kafka with `make up`, then run:
 python -m stock_market_platform
 ```
 
-Initialize the required market topics after Kafka is running:
+Initialize the required Kafka topics after Kafka is running:
 
 ```bash
 make kafka-topics-init
 ```
 
 The command is safe to repeat: it creates missing topics, preserves existing
-topics, and reports any configuration mismatch without changing their
-partition counts or deleting data.
+topics, including the raw Alpaca topic, and reports any configuration mismatch
+without changing their partition counts or deleting data.
 Inspect topics with `make kafka-topics-list` and
 `make kafka-topics-describe`.
 
