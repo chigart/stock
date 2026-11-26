@@ -30,8 +30,10 @@ where = ["src"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src", "."]
+addopts = "-m 'not external'"
 markers = [
     "integration: tests requiring local infrastructure such as Kafka, PostgreSQL, or ClickHouse",
+    "external: opt-in tests that connect to external provider APIs",
 ]
 
 [tool.ruff]

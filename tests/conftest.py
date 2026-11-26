@@ -6,6 +6,8 @@ from tests.infrastructure.config import (
     load_settings,
 )
 
+pytest_plugins = ("tests.fixtures.alpaca_messages",)
+
 
 @pytest.fixture(scope="session")
 def integration_settings() -> IntegrationSettings:
