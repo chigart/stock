@@ -65,10 +65,21 @@ second reconnect loop.
 `stop()` requests a graceful stop and may be called from another thread. The
 async sink receives an `AlpacaProviderMessage` with the original provider
 payload, feed, event timestamp, and local receipt timestamp. A sink is required
-so messages are never silently discarded. The ingestion pipeline is available
-as an injectable sink but is not yet started by an application command. Its
-raw and canonical Kafka writes are not atomic; canonical publishing is skipped
-if raw delivery is not confirmed, while a later canonical failure may leave a
+so messages are never silently discarded. `AlpacaIngestionApplication` in
+`stock_market_platform.ingestion.application` coordinates the stream with the
+raw-first Kafka pipeline and producer, handles SIGINT/SIGTERM shutdown, waits
+for stream callbacks to finish, and flushes Kafka before returning. It logs
+periodic ingestion metrics and reports pending or failed deliveries.
+
+The pinned SDK handles transient reconnections with bounded backoff,
+re-authenticates, and resends registered subscriptions; the application does
+not start a second reconnect loop or switch feeds. Connection gaps and their
+estimated duration are logged, but a WebSocket reconnect does not recover
+missed events. Historical reconciliation is not implemented. The producer uses
+a bounded local queue and stops ingestion after its bounded queue-capacity wait
+is exhausted rather than silently dropping a provider message. Raw and
+canonical Kafka writes are not atomic; canonical publishing is skipped if raw
+delivery is not confirmed, while a later canonical failure may leave a
 raw-only record. The raw envelope has a dedicated JSON codec, and the canonical
 field mappings and conversion rules are documented in the
 [Alpaca event mapping](ingestion/alpaca-event-mapping.md).

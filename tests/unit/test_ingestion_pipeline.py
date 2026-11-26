@@ -1,5 +1,5 @@
 import asyncio
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -218,6 +218,12 @@ def test_raw_only_provider_events_are_counted(
     assert publisher.operations == ["raw"]
     assert pipeline.statistics.received_by_type == {message_type: 1}
     assert pipeline.statistics.raw_only_by_type == {message_type: 1}
+    if kind == "updated_bar":
+        assert pipeline.statistics.received_updates == 1
+    elif kind == "trade_correction":
+        assert pipeline.statistics.received_corrections == 1
+    else:
+        assert pipeline.statistics.received_cancellations == 1
 
 
 def test_unknown_market_message_is_preserved_and_counted_without_normalization() -> (
@@ -235,3 +241,27 @@ def test_unknown_market_message_is_preserved_and_counted_without_normalization()
     assert publisher.operations == ["raw"]
     assert pipeline.statistics.received_by_type == {"unknown:future": 1}
     assert pipeline.statistics.raw_only_by_type == {"unknown:future": 1}
+
+
+def test_pipeline_tracks_latency_and_reconnection_gap() -> None:
+    publisher = FakePublisher()
+    pipeline = _pipeline(publisher)
+    disconnected_at = datetime(2026, 1, 2, 15, 31, tzinfo=timezone.utc)
+    reconnected_at = datetime(2026, 1, 2, 15, 31, 3, tzinfo=timezone.utc)
+    pipeline.record_disconnect(disconnected_at)
+    pipeline.record_reconnect_attempt(disconnected_at + timedelta(seconds=1))
+    pipeline.record_reconnected(reconnected_at)
+
+    asyncio.run(pipeline.ingest(_trade()))
+
+    statistics = pipeline.statistics
+    assert statistics.received_trades == 1
+    assert statistics.last_event_time == datetime(
+        2026, 1, 2, 15, 30, 0, 123456, tzinfo=timezone.utc
+    )
+    assert statistics.last_received_at == RECEIVED_AT
+    assert statistics.last_ingestion_latency == timedelta(microseconds=876544)
+    assert statistics.disconnect_time == disconnected_at
+    assert statistics.reconnection_time == reconnected_at
+    assert statistics.interruption_duration == timedelta(seconds=3)
+    assert statistics.reconnects == 1

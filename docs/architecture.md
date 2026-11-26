@@ -45,8 +45,13 @@ and offset; the consumer also logs group assignment changes for local
 partitioning demonstrations. The consumer supports a controlled pre-commit
 failure for demonstrating at-least-once redelivery. Synthetic events are
 artificial test/development data, not real market prices. Application-level
-ingestion lifecycle and CLI orchestration, a backend API, frontend, Spark jobs,
-and Airflow orchestration are not implemented.
+ingestion lifecycle coordinates the Alpaca stream, bounded raw-first Kafka
+publishing, signal-driven shutdown, producer flushing, periodic statistics,
+and connection-gap reporting. It relies on the pinned Alpaca SDK's single
+reconnect loop, which re-authenticates and resends registered subscriptions.
+Reconnection does not recover events missed while disconnected. CLI
+orchestration, a backend API, frontend, Spark jobs, and Airflow orchestration
+are not implemented.
 
 The market topics (`market.trades`, `market.quotes`, and `market.bars`) are
 created with three partitions, replication factor one, delete cleanup, and

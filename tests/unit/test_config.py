@@ -16,6 +16,8 @@ def test_kafka_settings_model_validates_and_defaults() -> None:
         "enable.idempotence": True,
         "retries": 5,
         "max.in.flight.requests.per.connection": 5,
+        "queue.buffering.max.messages": 10_000,
+        "queue.buffering.max.kbytes": 65_536,
     }
 
 

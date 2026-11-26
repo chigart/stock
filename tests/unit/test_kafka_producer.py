@@ -40,6 +40,7 @@ class FakeProducer:
         self.pending = 0
         self.auto_deliver_on_flush = False
         self.delivery_error: KafkaError | None = None
+        self.buffer_full_attempts = 0
 
     def produce(
         self,
@@ -49,10 +50,13 @@ class FakeProducer:
         value: bytes,
         on_delivery: Any,
     ) -> None:
+        if self.buffer_full_attempts:
+            self.buffer_full_attempts -= 1
+            raise BufferError("producer queue is full")
         self.messages.append((topic, key, value, on_delivery))
 
     def poll(self, timeout: float) -> int:
-        assert timeout == 0
+        assert timeout >= 0
         return 0
 
     def flush(self, timeout: float) -> int:
@@ -212,6 +216,27 @@ def test_publish_bytes_raises_when_delivery_is_not_confirmed() -> None:
 
     with pytest.raises(KafkaDeliveryError, match="Timed out"):
         producer.publish_bytes_and_wait("market.raw.alpaca", b"AAPL", b"raw")
+
+
+def test_publish_retries_bounded_queue_saturation() -> None:
+    producer, fake = _make_producer()
+    fake.buffer_full_attempts = 1
+
+    producer.publish(_events()[0])
+
+    assert len(fake.messages) == 1
+    assert producer.delivery_summary.submitted == 1
+
+
+def test_publish_fails_when_queue_remains_saturated() -> None:
+    producer, fake = _make_producer()
+    fake.buffer_full_attempts = 1
+
+    with pytest.raises(KafkaDeliveryError, match="queue remained full"):
+        producer.publish_and_wait(_events()[0], timeout=0)
+
+    assert fake.messages == []
+    assert producer.delivery_summary.submitted == 0
 
 
 def test_publish_and_wait_confirms_canonical_delivery() -> None:

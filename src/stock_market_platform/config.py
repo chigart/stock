@@ -26,6 +26,8 @@ class KafkaSettings(BaseModel):
             "enable.idempotence": True,
             "retries": 5,
             "max.in.flight.requests.per.connection": 5,
+            "queue.buffering.max.messages": 10_000,
+            "queue.buffering.max.kbytes": 65_536,
         }
 
     def consumer_config(

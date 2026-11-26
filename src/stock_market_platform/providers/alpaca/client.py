@@ -1,5 +1,6 @@
 import logging
 from collections.abc import Awaitable, Callable, Mapping
+from datetime import datetime
 
 from alpaca.data.enums import DataFeed
 from alpaca.data.live import StockDataStream
@@ -9,6 +10,7 @@ from stock_market_platform.providers.alpaca.exceptions import (
     AlpacaAuthenticationError,
     AlpacaConnectionError,
     AlpacaFeedError,
+    AlpacaMessageError,
     AlpacaProviderError,
     AlpacaSubscriptionError,
 )
@@ -34,11 +36,21 @@ _SUBSCRIPTION_CHANNELS = (
 )
 _DATA_MESSAGE_TYPES = {"t", "q", "b", "u", "c", "x"}
 UnknownMarketMessageHandler = Callable[[Mapping[str, object]], Awaitable[None]]
+ConnectionHandler = Callable[[datetime], None]
+ValidationErrorHandler = Callable[[AlpacaMessageError], None]
 
 
 class _ManagedStockDataStream(StockDataStream):
     # alpaca-py logs and consumes control frames; inspect them here to fail closed.
-    def __init__(self, settings: AlpacaSettings) -> None:
+    def __init__(
+        self,
+        settings: AlpacaSettings,
+        *,
+        clock: Clock = utc_now,
+        on_disconnect: ConnectionHandler | None = None,
+        on_reconnect_attempt: ConnectionHandler | None = None,
+        on_reconnected: ConnectionHandler | None = None,
+    ) -> None:
         self._expected_symbols = frozenset(settings.symbols)
         self._expected_subscriptions = {
             channel: self._expected_symbols for channel in _SUBSCRIPTION_CHANNELS
@@ -46,6 +58,13 @@ class _ManagedStockDataStream(StockDataStream):
         self._provider_failure: AlpacaProviderError | None = None
         self._feed: AlpacaFeed = settings.feed
         self._unknown_message_handler: UnknownMarketMessageHandler | None = None
+        self._clock = clock
+        self._on_disconnect = on_disconnect
+        self._on_reconnect_attempt = on_reconnect_attempt
+        self._on_reconnected = on_reconnected
+        self._connection_attempts = 0
+        self._authenticated_once = False
+        self._connection_authenticated = False
         try:
             feed = DataFeed(settings.feed)
             super().__init__(
@@ -83,6 +102,9 @@ class _ManagedStockDataStream(StockDataStream):
             raise self._provider_failure
 
     async def _connect(self) -> None:
+        if self._connection_attempts > 0 and self._on_reconnect_attempt is not None:
+            self._on_reconnect_attempt(self._clock())
+        self._connection_attempts += 1
         try:
             await super()._connect()
         except ValueError as error:
@@ -110,7 +132,23 @@ class _ManagedStockDataStream(StockDataStream):
                 )
             self._record_failure(failure)
             raise error
+        if self._authenticated_once and self._on_reconnected is not None:
+            self._on_reconnected(self._clock())
+        self._authenticated_once = True
+        self._connection_authenticated = True
         logger.info("Alpaca WebSocket authentication succeeded")
+
+    async def close(self) -> None:
+        run = self._run
+        stopping = run is not None and run.stopping
+        if (
+            self._connection_authenticated
+            and not stopping
+            and self._on_disconnect is not None
+        ):
+            self._on_disconnect(self._clock())
+        self._connection_authenticated = False
+        await super().close()
 
     async def _dispatch(self, msg: dict[str, object]) -> None:
         message = msg
@@ -218,15 +256,35 @@ class AlpacaClient:
         settings: AlpacaSettings,
         sink: MessageSink,
         clock: Clock = utc_now,
+        *,
+        on_disconnect: ConnectionHandler | None = None,
+        on_reconnect_attempt: ConnectionHandler | None = None,
+        on_reconnected: ConnectionHandler | None = None,
+        on_validation_error: ValidationErrorHandler | None = None,
     ) -> None:
-        self._stream = _ManagedStockDataStream(settings)
+        self._on_validation_error = on_validation_error
+        self._stream = _ManagedStockDataStream(
+            settings,
+            clock=clock,
+            on_disconnect=on_disconnect,
+            on_reconnect_attempt=on_reconnect_attempt,
+            on_reconnected=on_reconnected,
+        )
         self._handlers = AlpacaMessageHandlers(
-            settings.feed, sink, self._stream.fail, clock=clock
+            settings.feed, sink, self._handle_failure, clock=clock
         )
         self._stream.set_unknown_message_handler(
             self._handlers.on_unknown_market_message
         )
         self._subscribe(settings)
+
+    def _handle_failure(self, error: AlpacaProviderError) -> None:
+        if (
+            isinstance(error, AlpacaMessageError)
+            and self._on_validation_error is not None
+        ):
+            self._on_validation_error(error)
+        self._stream.fail(error)
 
     def _subscribe(self, settings: AlpacaSettings) -> None:
         symbols = settings.symbols

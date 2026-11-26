@@ -2,6 +2,7 @@
 
 import logging
 import threading
+import time
 from dataclasses import dataclass
 
 from confluent_kafka import KafkaError, Message, Producer
@@ -119,12 +120,31 @@ class KafkaEventProducer:
                     delivery_errors.append(error)
                     delivery_complete.set()
 
-        self._producer.produce(
-            topic,
-            key=key,
-            value=value,
-            on_delivery=on_delivery,
-        )
+        deadline = time.monotonic() + timeout
+        while True:
+            try:
+                self._producer.produce(
+                    topic,
+                    key=key,
+                    value=value,
+                    on_delivery=on_delivery,
+                )
+                break
+            except BufferError as error:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    logger.error(
+                        "Kafka producer queue remained full",
+                        extra={"topic": topic, "message_id": message_id},
+                    )
+                    raise KafkaDeliveryError(
+                        f"Kafka producer queue remained full for topic {topic!r}"
+                    ) from error
+                logger.warning(
+                    "Kafka producer queue is full; polling for available capacity",
+                    extra={"topic": topic, "message_id": message_id},
+                )
+                self._producer.poll(min(0.1, remaining))
         with self._summary_lock:
             self._submitted += 1
 

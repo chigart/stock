@@ -187,11 +187,29 @@ def test_handler_failure_is_reported_to_the_stream() -> None:
     assert "downstream unavailable" in str(failures[0])
 
 
+def test_client_reports_message_validation_errors() -> None:
+    errors: list[AlpacaMessageError] = []
+
+    async def sink(_message: AlpacaProviderMessage) -> None:
+        raise AssertionError("Invalid input must not reach the sink")
+
+    client = AlpacaClient(
+        _settings(),
+        sink,
+        on_validation_error=errors.append,
+    )
+
+    asyncio.run(client._handlers.on_trade({"T": "t", "S": "AAPL"}))
+
+    assert len(errors) == 1
+    assert isinstance(errors[0], AlpacaMessageError)
+
+
 def test_client_subscribes_all_channels_on_one_stream(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     class FakeStream:
-        def __init__(self, settings: AlpacaSettings) -> None:
+        def __init__(self, settings: AlpacaSettings, **_kwargs: object) -> None:
             assert settings.api_key == "test-key"
             self.calls: list[tuple[str, tuple[Any, ...]]] = []
             streams.append(self)
@@ -390,3 +408,37 @@ def test_stream_classifies_authentication_failure(
         asyncio.run(stream._auth())
 
     assert isinstance(stream.provider_failure, AlpacaAuthenticationError)
+
+
+def test_stream_reports_disconnect_and_sdk_reconnection(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    events: list[str] = []
+
+    async def connect(_self: StockDataStream) -> None:
+        return None
+
+    async def authenticate(_self: StockDataStream) -> None:
+        return None
+
+    async def close(_self: StockDataStream) -> None:
+        return None
+
+    monkeypatch.setattr(StockDataStream, "_connect", connect)
+    monkeypatch.setattr(StockDataStream, "_auth", authenticate)
+    monkeypatch.setattr(StockDataStream, "close", close)
+    stream = _ManagedStockDataStream(
+        _settings(),
+        clock=lambda: RECEIVED_AT,
+        on_disconnect=lambda _time: events.append("disconnected"),
+        on_reconnect_attempt=lambda _time: events.append("reconnect_attempt"),
+        on_reconnected=lambda _time: events.append("reconnected"),
+    )
+
+    asyncio.run(stream._connect())
+    asyncio.run(stream._auth())
+    asyncio.run(stream.close())
+    asyncio.run(stream._connect())
+    asyncio.run(stream._auth())
+
+    assert events == ["disconnected", "reconnect_attempt", "reconnected"]
