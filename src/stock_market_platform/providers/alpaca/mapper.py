@@ -117,3 +117,50 @@ def map_alpaca_message(
         received_at=received_at.astimezone(timezone.utc),
         payload=dict(payload),
     )
+
+
+def is_unknown_market_data_message(payload: Mapping[str, object]) -> bool:
+    message_type = payload.get("T")
+    symbol = payload.get("S")
+    timestamp = payload.get("t")
+    return (
+        isinstance(message_type, str)
+        and message_type not in _HANDLER_CODES.values()
+        and isinstance(symbol, str)
+        and bool(symbol.strip())
+        and isinstance(timestamp, str)
+    )
+
+
+def map_unknown_alpaca_message(
+    payload: Mapping[str, object],
+    *,
+    feed: AlpacaFeed,
+    received_at: datetime,
+) -> AlpacaProviderMessage:
+    """Envelope an unrecognized market-data message without interpreting it."""
+    if not is_unknown_market_data_message(payload):
+        raise AlpacaMessageError(
+            "Unknown Alpaca message does not contain market event fields"
+        )
+    if any(not isinstance(field, str) for field in payload):
+        raise AlpacaMessageError("Alpaca message contains a non-string field name")
+    if received_at.tzinfo is None or received_at.utcoffset() is None:
+        raise AlpacaMessageError("received_at must include a timezone")
+
+    symbol = payload["S"]
+    message_type = payload["T"]
+    timestamp = payload["t"]
+    assert isinstance(symbol, str)
+    assert isinstance(message_type, str)
+    assert isinstance(timestamp, str)
+
+    return RawProviderMessage(
+        provider="alpaca",
+        feed=feed,
+        message_type=f"unknown:{message_type}",
+        symbol=symbol.strip().upper(),
+        provider_event_time=_utc_datetime(timestamp, "t"),
+        received_at=received_at.astimezone(timezone.utc),
+        payload=dict(payload),
+    )

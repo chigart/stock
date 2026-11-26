@@ -1,6 +1,7 @@
 """Reliable Kafka publishing for validated market events."""
 
 import logging
+import threading
 from dataclasses import dataclass
 
 from confluent_kafka import KafkaError, Message, Producer
@@ -30,6 +31,10 @@ class DeliverySummary:
     failed: int
 
 
+class KafkaDeliveryError(RuntimeError):
+    """Raised when a Kafka record is not confirmed delivered."""
+
+
 class KafkaEventProducer:
     """Serialize and publish validated events to their market topics."""
 
@@ -38,36 +43,104 @@ class KafkaEventProducer:
         self._submitted = 0
         self._delivered = 0
         self._failed = 0
+        self._summary_lock = threading.Lock()
 
     @property
     def delivery_summary(self) -> DeliverySummary:
-        return DeliverySummary(
-            submitted=self._submitted,
-            delivered=self._delivered,
-            failed=self._failed,
-        )
+        with self._summary_lock:
+            return DeliverySummary(self._submitted, self._delivered, self._failed)
 
     def publish(self, event: MarketEvent) -> None:
+        topic, key, value, event_id = self._event_record(event)
+        self._produce(topic, key, value, event_id)
+
+    def publish_and_wait(self, event: MarketEvent, timeout: float = 10) -> None:
+        topic, key, value, event_id = self._event_record(event)
+        self._produce(
+            topic, key, value, event_id, wait_for_delivery=True, timeout=timeout
+        )
+
+    def publish_bytes_and_wait(
+        self,
+        topic: str,
+        key: bytes,
+        value: bytes,
+        timeout: float = 10,
+    ) -> None:
+        if not topic:
+            raise ValueError("Kafka topic must not be empty")
+        if not isinstance(key, bytes) or not isinstance(value, bytes):
+            raise TypeError("Kafka key and value must be bytes")
+
+        self._produce(
+            topic,
+            key,
+            value,
+            f"{topic}:{key.decode('utf-8', errors='replace')}",
+            wait_for_delivery=True,
+            timeout=timeout,
+        )
+
+    @staticmethod
+    def _event_record(event: MarketEvent) -> tuple[str, bytes, bytes, str]:
         event_class = type(event)
         topic = _EVENT_TOPICS.get(event_class)
         if topic is None:
             raise ValueError(f"Unsupported market event type: {event_class.__name__}")
 
         payload = serialize_event(event)
-        key = event.symbol.strip().upper().encode("utf-8")
+        symbol = event.symbol.strip().upper()
+        return topic, symbol.encode("utf-8"), payload, str(event.event_id)
+
+    def _produce(
+        self,
+        topic: str,
+        key: bytes,
+        value: bytes,
+        message_id: str,
+        *,
+        wait_for_delivery: bool = False,
+        timeout: float = 10,
+    ) -> None:
+        delivery_complete = threading.Event() if wait_for_delivery else None
+        delivery_errors: list[KafkaError | None] = []
+
+        def on_delivery(error: KafkaError | None, message: Message) -> None:
+            try:
+                self._on_delivery(
+                    error,
+                    message,
+                    message_id,
+                    topic,
+                    key.decode("utf-8", errors="replace"),
+                )
+            finally:
+                if delivery_complete is not None:
+                    delivery_errors.append(error)
+                    delivery_complete.set()
+
         self._producer.produce(
             topic,
             key=key,
-            value=payload,
-            on_delivery=lambda error, message: self._on_delivery(
-                error,
-                message,
-                str(event.event_id),
-                topic,
-                event.symbol.strip().upper(),
-            ),
+            value=value,
+            on_delivery=on_delivery,
         )
-        self._submitted += 1
+        with self._summary_lock:
+            self._submitted += 1
+
+        if delivery_complete is None:
+            return
+
+        self._producer.flush(timeout)
+        if not delivery_complete.is_set():
+            raise KafkaDeliveryError(
+                f"Timed out waiting for Kafka delivery to topic {topic!r}"
+            )
+        error = delivery_errors[0]
+        if error is not None:
+            raise KafkaDeliveryError(
+                f"Kafka delivery to topic {topic!r} failed: {error}"
+            )
 
     def poll(self, timeout: float = 0) -> int:
         return self._producer.poll(timeout)
@@ -87,7 +160,8 @@ class KafkaEventProducer:
         key: str,
     ) -> None:
         if error is not None:
-            self._failed += 1
+            with self._summary_lock:
+                self._failed += 1
             logger.error(
                 "Kafka event delivery failed",
                 extra={
@@ -100,7 +174,8 @@ class KafkaEventProducer:
             )
             return
 
-        self._delivered += 1
+        with self._summary_lock:
+            self._delivered += 1
         logger.info(
             "Kafka event delivered: topic=%s partition=%s offset=%s key=%s event_id=%s",
             message.topic(),

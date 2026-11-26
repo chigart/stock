@@ -4,8 +4,12 @@ The project uses the official [`alpaca-py`](https://github.com/alpacahq/alpaca-p
 SDK (`0.45.0`), whose supported Python range includes this project's Python
 3.11 minimum. The real-time stock client is `StockDataStream` from
 `alpaca.data.live`. The adapter uses one configured stream for all symbols and
-hands validated provider messages to an asynchronous ingestion callback. Kafka
-publishing and canonical event conversion remain separate later phases.
+hands validated provider messages to an asynchronous ingestion callback. The
+callback can use the provider-agnostic raw-first Kafka pipeline; supported
+trades, quotes, and minute bars are normalized only after their raw records are
+confirmed. Updated bars, corrections, cancellations, and unknown market
+messages are retained raw-only. The application-level lifecycle and CLI
+orchestration are separate later phases.
 
 ## Credentials and environment
 
@@ -61,9 +65,11 @@ second reconnect loop.
 `stop()` requests a graceful stop and may be called from another thread. The
 async sink receives an `AlpacaProviderMessage` with the original provider
 payload, feed, event timestamp, and local receipt timestamp. A sink is required
-so messages are never silently discarded. This phase does not yet include a
-Kafka sink or canonical-event conversion; do not treat the callback alone as
-durable storage. The raw envelope has a dedicated JSON codec, and the canonical
+so messages are never silently discarded. The ingestion pipeline is available
+as an injectable sink but is not yet started by an application command. Its
+raw and canonical Kafka writes are not atomic; canonical publishing is skipped
+if raw delivery is not confirmed, while a later canonical failure may leave a
+raw-only record. The raw envelope has a dedicated JSON codec, and the canonical
 field mappings and conversion rules are documented in the
 [Alpaca event mapping](ingestion/alpaca-event-mapping.md).
 

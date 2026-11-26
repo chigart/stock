@@ -44,6 +44,13 @@ it to uppercase. Kafka's partitioner therefore routes a symbol consistently
 while the topic's partition count and partitioning strategy remain unchanged.
 Ordering is guaranteed within a partition, not across the topic.
 
+The provider-agnostic ingestion pipeline publishes each raw provider envelope
+to its raw topic and waits for delivery confirmation before normalization. It
+then uses `KafkaEventProducer` to publish a supported canonical event. Updated
+bars, corrections, cancellations, and unknown market-data events remain
+raw-only. These writes are not atomic across topics: a canonical delivery
+failure can leave its raw record without a canonical counterpart.
+
 ## Consumers
 
 `KafkaEventConsumer` subscribes to the requested topics as part of a consumer
@@ -78,6 +85,16 @@ Versioned event model -> JSON serialization -> producer
                                            |
                                            v
                                store and commit next offset
+
+Provider callback -> raw envelope -> market.raw.alpaca
+                                      |
+                             confirmed raw delivery
+                                      |
+                                      v
+                              normalize supported types
+                                      |
+                                      v
+                        publish to canonical market topic
 ```
 
 The event schemas and routing are documented in

@@ -217,6 +217,9 @@ def test_client_subscribes_all_channels_on_one_stream(
         def run(self) -> None:
             self.calls.append(("run", ()))
 
+        def set_unknown_message_handler(self, handler: object) -> None:
+            self.unknown_handler = handler
+
         def stop(self) -> None:
             self.calls.append(("stop", ()))
 
@@ -251,6 +254,42 @@ def test_client_subscribes_all_channels_on_one_stream(
         "stop",
     ]
     assert streams[0].calls[0][1][1:] == ("AAPL", "MSFT")
+
+
+def test_unknown_market_messages_are_forwarded_to_ingestion() -> None:
+    forwarded: list[AlpacaProviderMessage] = []
+
+    async def sink(message: AlpacaProviderMessage) -> None:
+        forwarded.append(message)
+
+    client = AlpacaClient(_settings(), sink, clock=lambda: RECEIVED_AT)
+    asyncio.run(
+        client._stream._dispatch(
+            {
+                "T": "future",
+                "S": "AAPL",
+                "t": EVENT_TIME,
+                "future_field": "preserved",
+            }
+        )
+    )
+
+    assert len(forwarded) == 1
+    assert forwarded[0].message_type == "unknown:future"
+    assert forwarded[0].payload["future_field"] == "preserved"
+    assert client._stream.provider_failure is None
+
+
+def test_unrecognized_control_messages_are_logged_without_raw_ingestion(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    stream = _ManagedStockDataStream(_settings())
+
+    with caplog.at_level("WARNING"):
+        asyncio.run(stream._dispatch({"T": "future-control", "msg": "control"}))
+
+    assert "unrecognized Alpaca WebSocket control message" in caplog.text
+    assert stream.provider_failure is None
 
 
 @pytest.mark.parametrize(

@@ -26,7 +26,7 @@ class RawProviderMessage(BaseModel):
 
     provider: Literal["alpaca"]
     feed: AlpacaFeed
-    message_type: AlpacaMessageType
+    message_type: str = Field(min_length=1)
     symbol: str = Field(min_length=1)
     provider_event_time: AwareDatetime
     received_at: AwareDatetime

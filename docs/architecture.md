@@ -34,13 +34,19 @@ messages, and passes validated raw envelopes to an injected ingestion
 callback. Raw Alpaca envelopes have a separate JSON codec that retains the
 original provider payload. Canonical schema version 2 represents Alpaca trade,
 quote, and minute-bar fields alongside synthetic events. Provider messages are
-not yet published to Kafka or converted to canonical events. Producer
-delivery and consumer processing logs expose topic, partition, key, and offset;
-the consumer also logs group assignment changes for local partitioning
-demonstrations. The consumer supports a controlled pre-commit failure for
-demonstrating at-least-once redelivery. Synthetic events are artificial
-test/development data, not real market prices. A backend API, frontend, Spark
-jobs, and Airflow orchestration are not implemented.
+published raw-first through a provider-agnostic asynchronous ingestion
+pipeline. Supported trades, quotes, and minute bars are normalized and sent to
+the canonical topics only after raw delivery is confirmed. Updated bars, trade
+corrections, cancellations, and unknown market-data messages remain raw-only.
+The raw and canonical writes are separate Kafka records, not an atomic
+transaction; a failure between them can leave an unmatched raw record.
+Producer delivery and consumer processing logs expose topic, partition, key,
+and offset; the consumer also logs group assignment changes for local
+partitioning demonstrations. The consumer supports a controlled pre-commit
+failure for demonstrating at-least-once redelivery. Synthetic events are
+artificial test/development data, not real market prices. Application-level
+ingestion lifecycle and CLI orchestration, a backend API, frontend, Spark jobs,
+and Airflow orchestration are not implemented.
 
 The market topics (`market.trades`, `market.quotes`, and `market.bars`) are
 created with three partitions, replication factor one, delete cleanup, and

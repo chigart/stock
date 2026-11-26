@@ -1,4 +1,5 @@
 import logging
+from collections.abc import Awaitable, Callable, Mapping
 
 from alpaca.data.enums import DataFeed
 from alpaca.data.live import StockDataStream
@@ -17,6 +18,9 @@ from stock_market_platform.providers.alpaca.handlers import (
     MessageSink,
     utc_now,
 )
+from stock_market_platform.providers.alpaca.mapper import (
+    is_unknown_market_data_message,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -29,6 +33,7 @@ _SUBSCRIPTION_CHANNELS = (
     "cancelErrors",
 )
 _DATA_MESSAGE_TYPES = {"t", "q", "b", "u", "c", "x"}
+UnknownMarketMessageHandler = Callable[[Mapping[str, object]], Awaitable[None]]
 
 
 class _ManagedStockDataStream(StockDataStream):
@@ -40,6 +45,7 @@ class _ManagedStockDataStream(StockDataStream):
         }
         self._provider_failure: AlpacaProviderError | None = None
         self._feed: AlpacaFeed = settings.feed
+        self._unknown_message_handler: UnknownMarketMessageHandler | None = None
         try:
             feed = DataFeed(settings.feed)
             super().__init__(
@@ -62,6 +68,9 @@ class _ManagedStockDataStream(StockDataStream):
 
     def fail(self, error: AlpacaProviderError) -> None:
         self._record_failure(error)
+
+    def set_unknown_message_handler(self, handler: UnknownMarketMessageHandler) -> None:
+        self._unknown_message_handler = handler
 
     def run(self) -> None:
         try:
@@ -123,11 +132,20 @@ class _ManagedStockDataStream(StockDataStream):
                 },
             )
         elif message_type not in _DATA_MESSAGE_TYPES:
-            self._record_failure(
-                AlpacaProviderError(
-                    f"Unexpected Alpaca WebSocket message type: {message_type!r}"
+            if is_unknown_market_data_message(message):
+                if self._unknown_message_handler is None:
+                    self._record_failure(
+                        AlpacaProviderError(
+                            "Unknown market-data message received without a handler"
+                        )
+                    )
+                    return
+                await self._unknown_message_handler(message)
+            else:
+                logger.warning(
+                    "Ignoring unrecognized Alpaca WebSocket control message",
+                    extra={"message_type": message_type},
                 )
-            )
             return
         await super()._dispatch(message)
 
@@ -204,6 +222,9 @@ class AlpacaClient:
         self._stream = _ManagedStockDataStream(settings)
         self._handlers = AlpacaMessageHandlers(
             settings.feed, sink, self._stream.fail, clock=clock
+        )
+        self._stream.set_unknown_message_handler(
+            self._handlers.on_unknown_market_message
         )
         self._subscribe(settings)
 

@@ -13,7 +13,7 @@ from stock_market_platform.events import (
     TradeEvent,
     deserialize_event,
 )
-from stock_market_platform.kafka.producer import KafkaEventProducer
+from stock_market_platform.kafka.producer import KafkaDeliveryError, KafkaEventProducer
 
 EVENT_TIME = datetime(2026, 1, 2, 15, 30, tzinfo=timezone.utc)
 
@@ -38,6 +38,8 @@ class FakeProducer:
     def __init__(self) -> None:
         self.messages: list[tuple[str, bytes, bytes, Any]] = []
         self.pending = 0
+        self.auto_deliver_on_flush = False
+        self.delivery_error: KafkaError | None = None
 
     def produce(
         self,
@@ -55,6 +57,9 @@ class FakeProducer:
 
     def flush(self, timeout: float) -> int:
         assert timeout >= 0
+        if self.auto_deliver_on_flush:
+            for topic, _, _, callback in self.messages:
+                callback(self.delivery_error, FakeMessage(topic))
         return self.pending
 
 
@@ -171,3 +176,50 @@ def test_delivery_callback_identifies_event_ids() -> None:
 
     assert logger.info.call_args.args[4] == event.symbol.strip().upper()
     assert logger.info.call_args.args[5] == str(event.event_id)
+
+
+def test_publish_bytes_waits_for_delivery_confirmation() -> None:
+    producer, fake = _make_producer()
+    fake.auto_deliver_on_flush = True
+
+    producer.publish_bytes_and_wait(
+        "market.raw.alpaca", b"AAPL", b'{"message_type":"trade"}'
+    )
+
+    assert fake.messages[0][:3] == (
+        "market.raw.alpaca",
+        b"AAPL",
+        b'{"message_type":"trade"}',
+    )
+    assert producer.delivery_summary.submitted == 1
+    assert producer.delivery_summary.delivered == 1
+
+
+def test_publish_bytes_raises_on_delivery_failure() -> None:
+    producer, fake = _make_producer()
+    fake.auto_deliver_on_flush = True
+    fake.delivery_error = KafkaError(KafkaError._ALL_BROKERS_DOWN)
+
+    with pytest.raises(KafkaDeliveryError, match="market.raw.alpaca"):
+        producer.publish_bytes_and_wait("market.raw.alpaca", b"AAPL", b"raw")
+
+    assert producer.delivery_summary.failed == 1
+
+
+def test_publish_bytes_raises_when_delivery_is_not_confirmed() -> None:
+    producer, fake = _make_producer()
+    fake.pending = 1
+
+    with pytest.raises(KafkaDeliveryError, match="Timed out"):
+        producer.publish_bytes_and_wait("market.raw.alpaca", b"AAPL", b"raw")
+
+
+def test_publish_and_wait_confirms_canonical_delivery() -> None:
+    producer, fake = _make_producer()
+    fake.auto_deliver_on_flush = True
+    event = _events()[0]
+
+    producer.publish_and_wait(event)
+
+    assert fake.messages[0][0] == "market.trades"
+    assert producer.delivery_summary.delivered == 1

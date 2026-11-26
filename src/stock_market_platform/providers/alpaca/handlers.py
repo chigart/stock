@@ -12,6 +12,7 @@ from stock_market_platform.providers.alpaca.mapper import (
     AlpacaHandlerKind,
     AlpacaProviderMessage,
     map_alpaca_message,
+    map_unknown_alpaca_message,
 )
 
 logger = logging.getLogger(__name__)
@@ -57,6 +58,31 @@ class AlpacaMessageHandlers:
 
     async def on_trade_cancel(self, payload: object) -> None:
         await self._handle("trade_cancel", payload)
+
+    async def on_unknown_market_message(self, payload: Mapping[str, object]) -> None:
+        try:
+            message = map_unknown_alpaca_message(
+                payload,
+                feed=self._feed,
+                received_at=self._clock(),
+            )
+            await self._sink(message)
+        except AlpacaMessageError as error:
+            logger.exception(
+                "Invalid unknown Alpaca market-data message",
+                extra={"message_type": payload.get("T")},
+            )
+            self._on_failure(error)
+        except Exception as error:
+            logger.exception(
+                "Unknown Alpaca market-data callback failed",
+                extra={"message_type": payload.get("T")},
+            )
+            self._on_failure(
+                AlpacaIngestionError(
+                    f"Failed to ingest unknown Alpaca message: {error}"
+                )
+            )
 
     async def _handle(
         self, handler_kind: AlpacaHandlerKind, payload: object
