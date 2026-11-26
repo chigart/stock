@@ -1,6 +1,7 @@
 import asyncio
 from datetime import datetime, timedelta, timezone
 
+import msgpack
 import pytest
 
 from stock_market_platform.events import MarketEvent
@@ -16,6 +17,7 @@ from stock_market_platform.providers.alpaca.normalizer import (
 )
 from stock_market_platform.providers.alpaca.raw import (
     RawProviderMessage,
+    deserialize_raw_message,
     serialize_raw_message,
 )
 
@@ -94,6 +96,52 @@ def test_ingestion_publishes_raw_before_canonical_and_preserves_envelope() -> No
     assert pipeline.statistics.raw_published == 1
     assert pipeline.statistics.normalized_published == 1
     assert pipeline.statistics.received_by_type == {"trade": 1}
+
+
+def test_test_stream_records_are_marked_raw_only() -> None:
+    publisher = FakePublisher()
+    pipeline = _pipeline(publisher)
+    test_message = _trade().model_copy(update={"stream_mode": "test"})
+
+    asyncio.run(pipeline.ingest(test_message))
+
+    assert publisher.operations == ["raw"]
+    stored_message = deserialize_raw_message(publisher.raw_records[0][2])
+    assert stored_message.stream_mode == "test"
+    assert publisher.canonical_events == []
+
+
+def test_msgpack_timestamps_are_serializable_in_raw_records() -> None:
+    publisher = FakePublisher()
+    pipeline = _pipeline(publisher)
+    timestamp = msgpack.unpackb(
+        msgpack.packb(msgpack.Timestamp(1767367800, 123456789))
+    )
+    message = map_alpaca_message(
+        {
+            "T": "t",
+            "S": "AAPL",
+            "t": timestamp,
+            "i": 123,
+            "x": "D",
+            "p": 10.25,
+            "s": 2,
+            "extension": {"provider_timestamp": timestamp},
+        },
+        handler_kind="trade",
+        feed="iex",
+        received_at=RECEIVED_AT,
+    )
+
+    asyncio.run(pipeline.ingest(message))
+
+    stored_message = deserialize_raw_message(publisher.raw_records[0][2])
+    assert stored_message.provider_event_time == timestamp.to_datetime()
+    assert stored_message.payload["t"] == "2026-01-02T15:30:00.123456789Z"
+    assert stored_message.payload["extension"] == {
+        "provider_timestamp": "2026-01-02T15:30:00.123456789Z"
+    }
+    assert publisher.operations == ["raw", "canonical"]
 
 
 def test_pipeline_can_be_used_directly_as_alpaca_message_sink() -> None:

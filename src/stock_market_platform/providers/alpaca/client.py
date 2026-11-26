@@ -34,6 +34,7 @@ _SUBSCRIPTION_CHANNELS = (
     "corrections",
     "cancelErrors",
 )
+_TEST_STREAM_URL = "wss://stream.data.alpaca.markets/v2/test"
 _DATA_MESSAGE_TYPES = {"t", "q", "b", "u", "c", "x"}
 UnknownMarketMessageHandler = Callable[[Mapping[str, object]], Awaitable[None]]
 ConnectionHandler = Callable[[datetime], None]
@@ -52,11 +53,31 @@ class _ManagedStockDataStream(StockDataStream):
         on_reconnected: ConnectionHandler | None = None,
     ) -> None:
         self._expected_symbols = frozenset(settings.symbols)
+        enabled_channels = set(settings.channels)
+        include_extended_events = settings.stream_mode == "live"
         self._expected_subscriptions = {
-            channel: self._expected_symbols for channel in _SUBSCRIPTION_CHANNELS
+            "trades": self._expected_symbols if "trades" in enabled_channels else set(),
+            "quotes": self._expected_symbols if "quotes" in enabled_channels else set(),
+            "bars": self._expected_symbols if "bars" in enabled_channels else set(),
+            "updatedBars": (
+                self._expected_symbols
+                if "bars" in enabled_channels and include_extended_events
+                else set()
+            ),
+            "corrections": (
+                self._expected_symbols
+                if "trades" in enabled_channels and include_extended_events
+                else set()
+            ),
+            "cancelErrors": (
+                self._expected_symbols
+                if "trades" in enabled_channels and include_extended_events
+                else set()
+            ),
         }
         self._provider_failure: AlpacaProviderError | None = None
         self._feed: AlpacaFeed = settings.feed
+        self._stream_mode = settings.stream_mode
         self._unknown_message_handler: UnknownMarketMessageHandler | None = None
         self._clock = clock
         self._on_disconnect = on_disconnect
@@ -75,6 +96,9 @@ class _ManagedStockDataStream(StockDataStream):
                 websocket_params={
                     "open_timeout": settings.connection_timeout_seconds
                 },
+                url_override=(
+                    _TEST_STREAM_URL if settings.stream_mode == "test" else None
+                ),
             )
         except ValueError as error:
             raise AlpacaFeedError(
@@ -166,6 +190,7 @@ class _ManagedStockDataStream(StockDataStream):
                 extra={
                     "feed": self._feed,
                     "symbols": sorted(self._expected_symbols),
+                    "stream_mode": self._stream_mode,
                     "channels": list(_SUBSCRIPTION_CHANNELS),
                 },
             )
@@ -202,6 +227,8 @@ class _ManagedStockDataStream(StockDataStream):
         self, message: dict[str, object]
     ) -> AlpacaSubscriptionError | None:
         for channel, expected_symbols in self._expected_subscriptions.items():
+            if channel not in message and not expected_symbols:
+                continue
             acknowledged = message.get(channel)
             if not isinstance(acknowledged, list) or not all(
                 isinstance(symbol, str) for symbol in acknowledged
@@ -271,7 +298,11 @@ class AlpacaClient:
             on_reconnected=on_reconnected,
         )
         self._handlers = AlpacaMessageHandlers(
-            settings.feed, sink, self._handle_failure, clock=clock
+            settings.feed,
+            sink,
+            self._handle_failure,
+            clock=clock,
+            stream_mode=settings.stream_mode,
         )
         self._stream.set_unknown_message_handler(
             self._handlers.on_unknown_market_message
@@ -288,20 +319,39 @@ class AlpacaClient:
 
     def _subscribe(self, settings: AlpacaSettings) -> None:
         symbols = settings.symbols
-        self._stream.subscribe_trades(self._handlers.on_trade, *symbols)
-        self._stream.subscribe_quotes(self._handlers.on_quote, *symbols)
-        self._stream.subscribe_bars(self._handlers.on_minute_bar, *symbols)
-        self._stream.subscribe_updated_bars(self._handlers.on_updated_bar, *symbols)
-        self._stream.register_trade_corrections(self._handlers.on_trade_correction)
-        self._stream.register_trade_cancels(self._handlers.on_trade_cancel)
+        channels = set(settings.channels)
+        if "trades" in channels:
+            self._stream.subscribe_trades(self._handlers.on_trade, *symbols)
+        if "quotes" in channels:
+            self._stream.subscribe_quotes(self._handlers.on_quote, *symbols)
+        if "bars" in channels:
+            self._stream.subscribe_bars(self._handlers.on_minute_bar, *symbols)
+            if settings.stream_mode == "live":
+                self._stream.subscribe_updated_bars(
+                    self._handlers.on_updated_bar, *symbols
+                )
+        if settings.stream_mode == "live":
+            if "trades" in channels:
+                self._stream.register_trade_corrections(
+                    self._handlers.on_trade_correction
+                )
+                self._stream.register_trade_cancels(self._handlers.on_trade_cancel)
         logger.info(
             "Configured Alpaca stream subscriptions",
             extra={
                 "feed": settings.feed,
+                "stream_mode": settings.stream_mode,
                 "symbols": list(symbols),
-                "channels": ["trades", "quotes", "bars", "updatedBars"],
-                "trade_corrections": True,
-                "trade_cancels": True,
+                "channels": list(settings.channels),
+                "updated_bars": (
+                    "bars" in channels and settings.stream_mode == "live"
+                ),
+                "trade_corrections": (
+                    "trades" in channels and settings.stream_mode == "live"
+                ),
+                "trade_cancels": (
+                    "trades" in channels and settings.stream_mode == "live"
+                ),
             },
         )
 

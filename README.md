@@ -1,10 +1,10 @@
 # Stock market data platform
 
-A local financial market data platform and trading simulator. The current
-repository milestone provides a Docker Compose infrastructure foundation with
-Kafka, ClickHouse, and PostgreSQL. Application services, market-data ingestion,
-and Spark/Airflow processing are future work; they are not yet provided by the
-running stack.
+A local financial market data platform and trading simulator. The repository
+provides a Docker Compose infrastructure foundation with Kafka, ClickHouse,
+and PostgreSQL, plus a Python CLI for synthetic event production, Kafka
+consumption, and Alpaca market-data ingestion. Spark/Airflow processing,
+backend APIs, and frontend services are future work.
 
 ## Prerequisites
 
@@ -80,7 +80,22 @@ python -m pip install -e ".[dev]"
 
 Alpaca credentials and feed settings are documented in the
 [Alpaca market-data setup guide](docs/alpaca.md). The settings are optional for
-unrelated commands; the real-time provider adapter is not implemented yet.
+unrelated commands. Start Alpaca ingestion after initializing Kafka topics:
+
+```bash
+python -m stock_market_platform ingest alpaca \
+  --symbols AAPL MSFT NVDA \
+  --channels trades quotes bars
+```
+
+Use `--dry-run` to validate and summarize provider messages without Kafka
+publishing. For Alpaca's test stream, omit live symbols (or use
+`--symbols FAKEPACA`); test mode always requires that test symbol:
+
+```bash
+python -m stock_market_platform ingest alpaca \
+  --channels trades quotes bars --test-stream --dry-run
+```
 
 The application reads `KAFKA_BOOTSTRAP_SERVERS` and `KAFKA_CLIENT_ID` from the
 environment, with `.env` values used when present and environment variables

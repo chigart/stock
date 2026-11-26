@@ -40,6 +40,8 @@ the canonical topics only after raw delivery is confirmed. Updated bars, trade
 corrections, cancellations, and unknown market-data messages remain raw-only.
 The raw and canonical writes are separate Kafka records, not an atomic
 transaction; a failure between them can leave an unmatched raw record.
+Alpaca test-stream records include `stream_mode=test` and remain raw-only,
+preventing FAKEPACA values from entering canonical market topics.
 Producer delivery and consumer processing logs expose topic, partition, key,
 and offset; the consumer also logs group assignment changes for local
 partitioning demonstrations. The consumer supports a controlled pre-commit
@@ -49,9 +51,10 @@ ingestion lifecycle coordinates the Alpaca stream, bounded raw-first Kafka
 publishing, signal-driven shutdown, producer flushing, periodic statistics,
 and connection-gap reporting. It relies on the pinned Alpaca SDK's single
 reconnect loop, which re-authenticates and resends registered subscriptions.
-Reconnection does not recover events missed while disconnected. CLI
-orchestration, a backend API, frontend, Spark jobs, and Airflow orchestration
-are not implemented.
+reconnection does not recover events missed while disconnected. The CLI
+supports Alpaca symbols, channel selection, provider-only dry runs, and the
+documented FAKEPACA test stream. A backend API, frontend, Spark jobs, and
+Airflow orchestration are not implemented.
 
 The market topics (`market.trades`, `market.quotes`, and `market.bars`) are
 created with three partitions, replication factor one, delete cleanup, and

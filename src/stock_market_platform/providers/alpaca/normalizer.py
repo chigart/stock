@@ -160,6 +160,13 @@ def normalize_alpaca_message(
     message: RawProviderMessage,
 ) -> MarketEvent | None:
     """Normalize supported data, leaving revisions and unknown types raw-only."""
+    if message.stream_mode == "test":
+        logger.info(
+            "Alpaca test-stream message retained as raw only",
+            extra={"message_type": message.message_type, "symbol": message.symbol},
+        )
+        return None
+
     normalizers = {
         "trade": _normalize_trade,
         "quote": _normalize_quote,

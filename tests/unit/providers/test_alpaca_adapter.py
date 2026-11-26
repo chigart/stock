@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 from typing import Any
 from unittest.mock import AsyncMock
 
+import msgpack
 import pytest
 from alpaca.data.live import StockDataStream
 
@@ -124,6 +125,68 @@ def test_mapper_rejects_mismatched_or_incomplete_provider_messages() -> None:
     with pytest.raises(AlpacaMessageError, match="valid timestamp"):
         map_alpaca_message(
             {"T": "t", "S": "AAPL", "t": "not-a-time", "i": 1, "x": "D", "p": 10, "s": 2},
+            handler_kind="trade",
+            feed="iex",
+            received_at=RECEIVED_AT,
+        )
+
+
+def test_mapper_accepts_msgpack_datetime_timestamps() -> None:
+    event_time = datetime(2026, 1, 2, 15, 30, tzinfo=timezone.utc)
+    message = map_alpaca_message(
+        {
+            "T": "t",
+            "S": "AAPL",
+            "t": event_time,
+            "i": 1,
+            "x": "D",
+            "p": 10,
+            "s": 2,
+        },
+        handler_kind="trade",
+        feed="iex",
+        received_at=RECEIVED_AT,
+    )
+
+    assert message.provider_event_time == event_time
+    assert message.payload["t"] == event_time
+
+
+def test_mapper_accepts_msgpack_timestamp_extension() -> None:
+    timestamp = msgpack.unpackb(
+        msgpack.packb(msgpack.Timestamp(1767367800, 123456789))
+    )
+    message = map_alpaca_message(
+        {
+            "T": "t",
+            "S": "AAPL",
+            "t": timestamp,
+            "i": 1,
+            "x": "D",
+            "p": 10,
+            "s": 2,
+        },
+        handler_kind="trade",
+        feed="iex",
+        received_at=RECEIVED_AT,
+    )
+
+    assert message.provider_event_time == timestamp.to_datetime()
+    assert message.payload["t"] == timestamp
+
+
+def test_mapper_rejects_naive_datetime_timestamps() -> None:
+    with pytest.raises(AlpacaMessageError, match="must include a timezone"):
+        map_alpaca_message(
+            {
+                "T": "t",
+                "S": "AAPL",
+                "t": datetime(2026, 1, 2, 15, 30),
+                "i": 1,
+                "x": "D",
+                "p": 10,
+                "s": 2,
+            },
             handler_kind="trade",
             feed="iex",
             received_at=RECEIVED_AT,
@@ -273,6 +336,36 @@ def test_client_subscribes_all_channels_on_one_stream(
     ]
     assert streams[0].calls[0][1][1:] == ("AAPL", "MSFT")
 
+    test_settings = AlpacaSettings(
+        api_key="test-key",
+        secret_key="test-secret",
+        symbols=("FAKEPACA",),
+        stream_mode="test",
+    )
+    AlpacaClient(test_settings, sink)
+
+    assert [name for name, _ in streams[1].calls] == [
+        "trades",
+        "quotes",
+        "bars",
+    ]
+
+
+def test_client_subscribes_only_selected_channels() -> None:
+    client = AlpacaClient(
+        _settings().model_copy(update={"channels": ("quotes",)}),
+        AsyncMock(),
+    )
+
+    assert client._stream._expected_subscriptions == {
+        "trades": set(),
+        "quotes": {"AAPL", "MSFT", "NVDA"},
+        "bars": set(),
+        "updatedBars": set(),
+        "corrections": set(),
+        "cancelErrors": set(),
+    }
+
 
 def test_unknown_market_messages_are_forwarded_to_ingestion() -> None:
     forwarded: list[AlpacaProviderMessage] = []
@@ -286,7 +379,12 @@ def test_unknown_market_messages_are_forwarded_to_ingestion() -> None:
             {
                 "T": "future",
                 "S": "AAPL",
-                "t": EVENT_TIME,
+                "t": msgpack.unpackb(
+                    msgpack.packb(
+                        datetime.fromisoformat(EVENT_TIME.replace("Z", "+00:00")),
+                        datetime=True,
+                    )
+                ),
                 "future_field": "preserved",
             }
         )
@@ -338,6 +436,19 @@ def test_stream_uses_raw_data_and_stock_feed_endpoint() -> None:
     assert stream._websocket_params == {"open_timeout": 10}
 
 
+def test_test_stream_uses_documented_alpaca_test_endpoint() -> None:
+    settings = AlpacaSettings(
+        api_key="test-key",
+        secret_key="test-secret",
+        symbols=("FAKEPACA",),
+        stream_mode="test",
+    )
+
+    stream = _ManagedStockDataStream(settings)
+
+    assert stream._endpoint == "wss://stream.data.alpaca.markets/v2/test"
+
+
 def test_stream_accepts_complete_subscription_acknowledgement() -> None:
     stream = _ManagedStockDataStream(_settings())
     symbols = ["AAPL", "MSFT", "NVDA"]
@@ -357,6 +468,54 @@ def test_stream_accepts_complete_subscription_acknowledgement() -> None:
     )
 
     assert stream.provider_failure is None
+
+
+def test_test_stream_accepts_ack_without_live_only_channels() -> None:
+    settings = AlpacaSettings(
+        api_key="test-key",
+        secret_key="test-secret",
+        symbols=("FAKEPACA",),
+        stream_mode="test",
+    )
+    stream = _ManagedStockDataStream(settings)
+
+    asyncio.run(
+        stream._dispatch(
+            {
+                "T": "subscription",
+                "trades": ["FAKEPACA"],
+                "quotes": ["FAKEPACA"],
+                "bars": ["FAKEPACA"],
+            }
+        )
+    )
+
+    assert stream.provider_failure is None
+
+
+def test_live_stream_fails_when_requested_channel_is_missing() -> None:
+    settings = AlpacaSettings(
+        api_key="test-key",
+        secret_key="test-secret",
+        symbols=("AAPL",),
+    )
+    stream = _ManagedStockDataStream(settings)
+
+    asyncio.run(
+        stream._dispatch(
+            {
+                "T": "subscription",
+                "quotes": ["AAPL"],
+                "bars": ["AAPL"],
+                "updatedBars": ["AAPL"],
+                "corrections": ["AAPL"],
+                "cancelErrors": ["AAPL"],
+            }
+        )
+    )
+
+    assert isinstance(stream.provider_failure, AlpacaSubscriptionError)
+    assert "omitted subscription channel trades" in str(stream.provider_failure)
 
 
 def test_stream_classifies_rejected_connection_handshake(

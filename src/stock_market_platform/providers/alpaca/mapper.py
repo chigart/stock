@@ -2,7 +2,10 @@ from collections.abc import Mapping
 from datetime import datetime, timezone
 from typing import Literal, TypeAlias
 
-from stock_market_platform.providers.alpaca.config import AlpacaFeed
+from stock_market_platform.providers.alpaca.config import (
+    AlpacaFeed,
+    AlpacaStreamMode,
+)
 from stock_market_platform.providers.alpaca.exceptions import AlpacaMessageError
 from stock_market_platform.providers.alpaca.raw import (
     AlpacaMessageType,
@@ -47,21 +50,42 @@ _REQUIRED_FIELDS: dict[AlpacaMessageType, frozenset[str]] = {
 
 
 def _utc_datetime(value: object, field_name: str) -> datetime:
-    if not isinstance(value, str):
-        raise AlpacaMessageError(
-            f"Alpaca message field {field_name!r} must be a timestamp"
-        )
-    try:
-        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
-    except ValueError as error:
-        raise AlpacaMessageError(
-            f"Alpaca message field {field_name!r} is not a valid timestamp"
-        ) from error
+    if isinstance(value, datetime):
+        parsed = value
+    elif isinstance(value, str):
+        try:
+            parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except ValueError as error:
+            raise AlpacaMessageError(
+                f"Alpaca message field {field_name!r} is not a valid timestamp"
+            ) from error
+    else:
+        to_datetime = getattr(value, "to_datetime", None)
+        if not callable(to_datetime):
+            raise AlpacaMessageError(
+                f"Alpaca message field {field_name!r} must be a timestamp"
+            )
+        try:
+            parsed = to_datetime()
+        except (OverflowError, OSError, ValueError) as error:
+            raise AlpacaMessageError(
+                f"Alpaca message field {field_name!r} is not a valid timestamp"
+            ) from error
+        if not isinstance(parsed, datetime):
+            raise AlpacaMessageError(
+                f"Alpaca message field {field_name!r} must be a timestamp"
+            )
     if parsed.tzinfo is None or parsed.utcoffset() is None:
         raise AlpacaMessageError(
             f"Alpaca message field {field_name!r} must include a timezone"
         )
     return parsed.astimezone(timezone.utc)
+
+
+def _is_timestamp(value: object) -> bool:
+    return isinstance(value, (str, datetime)) or callable(
+        getattr(value, "to_datetime", None)
+    )
 
 
 def map_alpaca_message(
@@ -70,6 +94,7 @@ def map_alpaca_message(
     handler_kind: AlpacaHandlerKind,
     feed: AlpacaFeed,
     received_at: datetime,
+    stream_mode: AlpacaStreamMode = "live",
 ) -> AlpacaProviderMessage:
     """Validate a raw SDK message and add provider and receipt metadata."""
     expected_code = _HANDLER_CODES[handler_kind]
@@ -108,12 +133,14 @@ def map_alpaca_message(
     if received_at.tzinfo is None or received_at.utcoffset() is None:
         raise AlpacaMessageError("received_at must include a timezone")
 
+    provider_event_time = _utc_datetime(payload["t"], "t")
     return RawProviderMessage(
         provider="alpaca",
         feed=feed,
+        stream_mode=stream_mode,
         message_type=message_type,
         symbol=symbol.strip().upper(),
-        provider_event_time=_utc_datetime(payload["t"], "t"),
+        provider_event_time=provider_event_time,
         received_at=received_at.astimezone(timezone.utc),
         payload=dict(payload),
     )
@@ -128,7 +155,7 @@ def is_unknown_market_data_message(payload: Mapping[str, object]) -> bool:
         and message_type not in _HANDLER_CODES.values()
         and isinstance(symbol, str)
         and bool(symbol.strip())
-        and isinstance(timestamp, str)
+        and _is_timestamp(timestamp)
     )
 
 
@@ -137,6 +164,7 @@ def map_unknown_alpaca_message(
     *,
     feed: AlpacaFeed,
     received_at: datetime,
+    stream_mode: AlpacaStreamMode = "live",
 ) -> AlpacaProviderMessage:
     """Envelope an unrecognized market-data message without interpreting it."""
     if not is_unknown_market_data_message(payload):
@@ -153,14 +181,15 @@ def map_unknown_alpaca_message(
     timestamp = payload["t"]
     assert isinstance(symbol, str)
     assert isinstance(message_type, str)
-    assert isinstance(timestamp, str)
+    provider_event_time = _utc_datetime(timestamp, "t")
 
     return RawProviderMessage(
         provider="alpaca",
         feed=feed,
+        stream_mode=stream_mode,
         message_type=f"unknown:{message_type}",
         symbol=symbol.strip().upper(),
-        provider_event_time=_utc_datetime(timestamp, "t"),
+        provider_event_time=provider_event_time,
         received_at=received_at.astimezone(timezone.utc),
         payload=dict(payload),
     )

@@ -1,10 +1,21 @@
+import asyncio
 import sys
+from collections.abc import Awaitable, Callable
+from datetime import datetime, timezone
 
 import pytest
 
 from stock_market_platform import cli
 from stock_market_platform.config import KafkaSettings
 from stock_market_platform.kafka.producer import DeliverySummary
+from stock_market_platform.providers.alpaca.config import (
+    AlpacaConfigurationError,
+    AlpacaSettings,
+)
+from stock_market_platform.providers.alpaca.mapper import (
+    AlpacaProviderMessage,
+    map_alpaca_message,
+)
 
 
 def test_main_reports_kafka_connection_errors(
@@ -247,3 +258,159 @@ def test_consume_command_enables_pre_commit_failure_simulation(
     )
     assert result == 1
     assert consumers[0].closed
+
+
+def test_ingest_dry_run_uses_fakepaca_without_connecting_to_kafka(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    class FakeClient:
+        def __init__(
+            self,
+            settings: AlpacaSettings,
+            sink: Callable[[AlpacaProviderMessage], Awaitable[None]],
+        ) -> None:
+            assert settings.stream_mode == "test"
+            assert settings.symbols == ("FAKEPACA",)
+            assert settings.channels == ("trades",)
+            self.sink = sink
+
+        def run(self) -> None:
+            message = map_alpaca_message(
+                {
+                    "T": "t",
+                    "S": "FAKEPACA",
+                    "t": "2026-01-02T15:30:00Z",
+                    "i": 1,
+                    "x": "D",
+                    "p": 10,
+                    "s": 2,
+                },
+                handler_kind="trade",
+                feed="iex",
+                received_at=datetime(2026, 1, 2, 15, 30, 1, tzinfo=timezone.utc),
+                stream_mode="test",
+            )
+            asyncio.run(self.sink(message))
+
+        def stop(self) -> None:
+            pass
+
+    monkeypatch.setattr(
+        cli,
+        "load_alpaca_settings",
+        lambda: AlpacaSettings(api_key="test-key", secret_key="test-secret"),
+    )
+    monkeypatch.setattr(cli, "AlpacaClient", FakeClient)
+    monkeypatch.setattr(
+        cli,
+        "load_settings",
+        lambda: pytest.fail("dry-run must not load Kafka settings"),
+    )
+
+    assert (
+        cli.main(
+            [
+                "ingest",
+                "alpaca",
+                "--test-stream",
+                "--channels",
+                "trades",
+                "--dry-run",
+            ]
+        )
+        == 0
+    )
+    assert capsys.readouterr().out == (
+        "Alpaca dry-run listening: mode=test feed=iex "
+        "symbols=FAKEPACA channels=trades\n"
+        "Dry-run summary: messages=1 (trade=1)\n"
+    )
+
+
+def test_ingest_reports_missing_alpaca_credentials(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def missing_credentials() -> AlpacaSettings:
+        raise AlpacaConfigurationError("Missing required Alpaca credentials")
+
+    monkeypatch.setattr(cli, "load_alpaca_settings", missing_credentials)
+
+    assert cli.main(["ingest", "alpaca"]) == 1
+    assert capsys.readouterr().err == (
+        "Alpaca configuration failed: Missing required Alpaca credentials\n"
+    )
+
+
+def test_ingest_configuration_errors_do_not_expose_credentials(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(
+        cli,
+        "load_alpaca_settings",
+        lambda: AlpacaSettings(
+            api_key="private-api-key", secret_key="private-secret-key"
+        ),
+    )
+
+    assert (
+        cli.main(
+            [
+                "ingest",
+                "alpaca",
+                "--test-stream",
+                "--symbols",
+                "AAPL",
+            ]
+        )
+        == 1
+    )
+    error = capsys.readouterr().err
+    assert "requires only FAKEPACA" in error
+    assert "private-api-key" not in error
+    assert "private-secret-key" not in error
+
+
+def test_ingest_live_passes_options_to_application(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured: dict[str, object] = {}
+
+    class FakeApplication:
+        def __init__(
+            self, alpaca_settings: AlpacaSettings, kafka_settings: KafkaSettings
+        ) -> None:
+            captured["alpaca_settings"] = alpaca_settings
+            captured["kafka_settings"] = kafka_settings
+
+        def run(self) -> None:
+            captured["ran"] = True
+
+    monkeypatch.setattr(
+        cli,
+        "load_alpaca_settings",
+        lambda: AlpacaSettings(api_key="test-key", secret_key="test-secret"),
+    )
+    monkeypatch.setattr(cli, "load_settings", KafkaSettings)
+    monkeypatch.setattr(cli, "AlpacaIngestionApplication", FakeApplication)
+
+    assert (
+        cli.main(
+            [
+                "ingest",
+                "alpaca",
+                "--symbols",
+                "aapl",
+                "msft",
+                "--channels",
+                "quotes",
+                "bars",
+            ]
+        )
+        == 0
+    )
+    settings = captured["alpaca_settings"]
+    assert isinstance(settings, AlpacaSettings)
+    assert settings.symbols == ("AAPL", "MSFT")
+    assert settings.channels == ("quotes", "bars")
+    assert captured["kafka_settings"] == KafkaSettings()
+    assert captured["ran"] is True

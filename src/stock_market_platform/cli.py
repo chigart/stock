@@ -1,22 +1,40 @@
 import argparse
 import logging
+import signal
 import sys
 import time
-from collections.abc import Iterator
+from collections import Counter
+from collections.abc import Callable, Iterator
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+from types import FrameType
 
 from confluent_kafka import KafkaException
 from pydantic import ValidationError
 
 from stock_market_platform.config import load_settings
 from stock_market_platform.events import MarketEvent
+from stock_market_platform.ingestion.application import AlpacaIngestionApplication
 from stock_market_platform.kafka.admin import KafkaAdmin, get_broker_metadata
 from stock_market_platform.kafka.consumer import KafkaEventConsumer
-from stock_market_platform.kafka.producer import KafkaEventProducer
+from stock_market_platform.kafka.producer import (
+    KafkaDeliveryError,
+    KafkaEventProducer,
+)
 from stock_market_platform.kafka.topics import (
     TopicConfigurationError,
     initialize_topics,
+)
+from stock_market_platform.providers.alpaca.client import AlpacaClient
+from stock_market_platform.providers.alpaca.config import (
+    AlpacaConfigurationError,
+    AlpacaSettings,
+    load_alpaca_settings,
+)
+from stock_market_platform.providers.alpaca.exceptions import AlpacaProviderError
+from stock_market_platform.providers.alpaca.mapper import AlpacaProviderMessage
+from stock_market_platform.providers.alpaca.normalizer import (
+    normalize_alpaca_message,
 )
 from stock_market_platform.synthetic import (
     DEFAULT_INSTRUMENTS,
@@ -25,6 +43,10 @@ from stock_market_platform.synthetic import (
 )
 
 logger = logging.getLogger(__name__)
+
+SignalHandler = (
+    signal.Handlers | Callable[[int, FrameType | None], object] | int | None
+)
 
 
 def _non_negative_int(value: str) -> int:
@@ -182,6 +204,124 @@ def _consume(args: argparse.Namespace) -> int:
                 print(f"Kafka consumer close failed: {exc}", file=sys.stderr)
 
 
+def _ingestion_settings(args: argparse.Namespace) -> AlpacaSettings:
+    settings = load_alpaca_settings()
+    values = settings.model_dump()
+    if args.symbols is not None:
+        values["symbols"] = args.symbols
+    if args.channels is not None:
+        values["channels"] = args.channels
+    if args.test_stream:
+        values["stream_mode"] = "test"
+        if args.symbols is None:
+            values["symbols"] = ("FAKEPACA",)
+    return AlpacaSettings.model_validate(values)
+
+
+def _run_alpaca_dry_run(settings: AlpacaSettings) -> int:
+    messages_by_type: Counter[str] = Counter()
+    client: AlpacaClient | None = None
+    prior_handlers: dict[signal.Signals, SignalHandler] = {}
+    failure: Exception | None = None
+
+    async def inspect_message(message: AlpacaProviderMessage) -> None:
+        normalize_alpaca_message(message)
+        messages_by_type[message.message_type] += 1
+
+    def stop_stream(signum: int, _frame: FrameType | None) -> None:
+        del _frame
+        logger.info(
+            "Dry-run shutdown signal received",
+            extra={"signal": signal.Signals(signum).name},
+        )
+        if client is not None:
+            client.stop()
+
+    try:
+        client = AlpacaClient(settings, inspect_message)
+        for signum in (signal.SIGINT, signal.SIGTERM):
+            prior_handlers[signum] = signal.getsignal(signum)
+            signal.signal(signum, stop_stream)
+        print(
+            "Alpaca dry-run listening: "
+            f"mode={settings.stream_mode} feed={settings.feed} "
+            f"symbols={','.join(settings.symbols)} "
+            f"channels={','.join(settings.channels)}"
+        )
+        client.run()
+    except KeyboardInterrupt:
+        if client is not None:
+            client.stop()
+    except (
+        AlpacaProviderError,
+        OSError,
+        TimeoutError,
+        ValueError,
+        ValidationError,
+    ) as exc:
+        failure = exc
+    finally:
+        if client is not None:
+            client.stop()
+        for signum, handler in prior_handlers.items():
+            signal.signal(signum, handler)
+
+    message_count = sum(messages_by_type.values())
+    counts = ", ".join(
+        f"{message_type}={count}"
+        for message_type, count in sorted(messages_by_type.items())
+    )
+    print(
+        f"Dry-run summary: messages={message_count}"
+        + (f" ({counts})" if counts else "")
+    )
+    if failure is not None:
+        print(f"Alpaca dry-run failed: {failure}", file=sys.stderr)
+        return 1
+    return 0
+
+
+def _ingest_alpaca(args: argparse.Namespace) -> int:
+    logging.basicConfig(level=logging.INFO)
+    try:
+        alpaca_settings = _ingestion_settings(args)
+    except ValidationError as exc:
+        details = "; ".join(
+            error["msg"]
+            for error in exc.errors(include_input=False, include_url=False)
+        )
+        print(f"Alpaca configuration failed: {details}", file=sys.stderr)
+        return 1
+    except (AlpacaConfigurationError, ValueError) as exc:
+        print(f"Alpaca configuration failed: {exc}", file=sys.stderr)
+        return 1
+
+    if args.dry_run:
+        return _run_alpaca_dry_run(alpaca_settings)
+
+    try:
+        application = AlpacaIngestionApplication(
+            alpaca_settings,
+            load_settings(),
+        )
+        application.run()
+    except KeyboardInterrupt:
+        print("Alpaca ingestion stopped gracefully")
+        return 0
+    except (
+        AlpacaProviderError,
+        KafkaDeliveryError,
+        KafkaException,
+        OSError,
+        TimeoutError,
+        ValidationError,
+        ValueError,
+    ) as exc:
+        print(f"Alpaca ingestion failed: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Stock market platform utilities.")
     commands = parser.add_subparsers(dest="command")
@@ -216,12 +356,42 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="process one event, then exit before storing or committing its offset",
     )
+    ingest_parser = commands.add_parser("ingest", help="ingest provider market data")
+    ingest_commands = ingest_parser.add_subparsers(
+        dest="ingest_provider", required=True
+    )
+    alpaca_parser = ingest_commands.add_parser(
+        "alpaca", help="ingest Alpaca stock market data"
+    )
+    alpaca_parser.add_argument(
+        "--symbols",
+        nargs="+",
+        help="stock symbols (default: ALPACA_SYMBOLS or AAPL MSFT NVDA)",
+    )
+    alpaca_parser.add_argument(
+        "--channels",
+        nargs="+",
+        choices=("trades", "quotes", "bars"),
+        help="channels to subscribe to (default: trades quotes bars)",
+    )
+    alpaca_parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="validate and summarize messages without publishing to Kafka",
+    )
+    alpaca_parser.add_argument(
+        "--test-stream",
+        action="store_true",
+        help="use Alpaca's FAKEPACA test stream instead of live market data",
+    )
     args = parser.parse_args(argv)
 
     if args.command == "produce":
         return _produce(args)
     if args.command == "consume":
         return _consume(args)
+    if args.command == "ingest":
+        return _ingest_alpaca(args)
 
     try:
         settings = load_settings()

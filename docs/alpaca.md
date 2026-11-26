@@ -8,8 +8,9 @@ hands validated provider messages to an asynchronous ingestion callback. The
 callback can use the provider-agnostic raw-first Kafka pipeline; supported
 trades, quotes, and minute bars are normalized only after their raw records are
 confirmed. Updated bars, corrections, cancellations, and unknown market
-messages are retained raw-only. The application-level lifecycle and CLI
-orchestration are separate later phases.
+messages are retained raw-only. The ingestion CLI configures symbols and
+channels and supports Kafka publishing, provider-only dry runs, and Alpaca's
+documented test stream.
 
 ## Credentials and environment
 
@@ -29,14 +30,51 @@ The configurable settings are:
 | `ALPACA_SECRET_KEY` | (required) | Alpaca API secret |
 | `ALPACA_FEED` | `iex` | Requested stock data feed; access errors are not replaced with another feed |
 | `ALPACA_SYMBOLS` | `AAPL,MSFT,NVDA` | Comma-separated stock symbols |
-| `ALPACA_STREAM_MODE` | `live` | Stream mode supported by this configuration |
+| `ALPACA_CHANNELS` | `trades,quotes,bars` | Comma-separated stream channels |
+| `ALPACA_STREAM_MODE` | `live` | `live` market data or `test` FAKEPACA stream |
 | `ALPACA_MAX_SYMBOLS` | `30` | Local maximum configured symbols; must fit the account's subscription |
 | `ALPACA_CONNECTION_TIMEOUT_SECONDS` | `10` | WebSocket connection-open timeout |
 
 Symbols are normalized to uppercase. Empty, duplicate, malformed, and
 over-limit symbol lists are rejected before a stream is started.
+Channels can be selected with `--channels trades quotes bars`; trade
+corrections/cancellations follow `trades`, and updated minute bars follow
+`bars`. Empty, duplicate, and unsupported channels are rejected.
 Supported stock-stream feeds are `iex`, `sip`, `delayed_sip`, `boats`, and
 `overnight`; the SDK rejects other feeds for `StockDataStream`.
+
+## CLI and test stream
+
+After starting Kafka and initializing topics, run:
+
+```bash
+python -m stock_market_platform ingest alpaca \
+  --symbols AAPL MSFT NVDA \
+  --channels trades quotes bars
+```
+
+Command-line symbols and channels override their environment settings.
+`--dry-run` connects to Alpaca, validates and normalizes incoming messages,
+prints a message-count summary on shutdown, and never initializes or publishes
+to Kafka:
+
+```bash
+python -m stock_market_platform ingest alpaca \
+  --symbols AAPL --channels trades quotes bars --dry-run
+```
+
+Use `--test-stream` to connect to Alpaca's documented `/v2/test` endpoint with
+the `FAKEPACA` symbol, including outside market hours. Omit live `--symbols`
+or pass `--symbols FAKEPACA`; test mode rejects real symbols.
+Test-stream messages carry `stream_mode=test` in the raw envelope and are
+deliberately never published to canonical market topics, even when Kafka
+publishing is enabled. For a provider connectivity check with no Kafka
+connection, run:
+
+```bash
+python -m stock_market_platform ingest alpaca \
+  --channels trades quotes bars --test-stream --dry-run
+```
 
 ## Feed and subscription constraints
 
@@ -91,7 +129,12 @@ trades, quotes, minute bars, and updated bars. Minute bars aggregate trades
 from the previous minute; updated bars can revise a prior minute when late
 trades arrive. Alpaca's stock stream reports trade corrections and cancel/error
 messages with trade subscriptions, so those event types must be preserved by
-ingestion rather than treated as ordinary new trades or discarded.
+ingestion rather than treated as ordinary new trades or discarded. The pinned
+SDK's MessagePack decoder can provide the event timestamp as a MessagePack
+`Timestamp` even in raw-data mode. Ingestion converts it to a timezone-aware
+timestamp and preserves its nanosecond precision as an ISO string in the JSON
+raw envelope. It also accepts timezone-aware datetimes or RFC-3339 strings and
+rejects naive timestamps.
 
 Official references:
 

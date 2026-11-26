@@ -2,7 +2,10 @@ import logging
 from collections.abc import Awaitable, Callable, Mapping
 from datetime import datetime, timezone
 
-from stock_market_platform.providers.alpaca.config import AlpacaFeed
+from stock_market_platform.providers.alpaca.config import (
+    AlpacaFeed,
+    AlpacaStreamMode,
+)
 from stock_market_platform.providers.alpaca.exceptions import (
     AlpacaIngestionError,
     AlpacaMessageError,
@@ -35,8 +38,10 @@ class AlpacaMessageHandlers:
         sink: MessageSink,
         on_failure: FailureHandler,
         clock: Clock = utc_now,
+        stream_mode: AlpacaStreamMode = "live",
     ) -> None:
         self._feed: AlpacaFeed = feed
+        self._stream_mode: AlpacaStreamMode = stream_mode
         self._sink = sink
         self._on_failure = on_failure
         self._clock = clock
@@ -65,6 +70,7 @@ class AlpacaMessageHandlers:
                 payload,
                 feed=self._feed,
                 received_at=self._clock(),
+                stream_mode=self._stream_mode,
             )
             await self._sink(message)
         except AlpacaMessageError as error:
@@ -97,6 +103,7 @@ class AlpacaMessageHandlers:
                 handler_kind=handler_kind,
                 feed=self._feed,
                 received_at=self._clock(),
+                stream_mode=self._stream_mode,
             )
             await self._sink(message)
         except AlpacaMessageError as error:

@@ -201,3 +201,20 @@ def test_unknown_market_messages_remain_raw_only() -> None:
     assert message.message_type == "unknown:future"
     assert message.payload["new_field"] == 1
     assert normalize_alpaca_message(message) is None
+
+
+def test_test_stream_messages_are_never_normalized_as_market_events() -> None:
+    message = _map(
+        "trade",
+        {
+            "T": "t",
+            "S": "FAKEPACA",
+            "t": EVENT_TIME,
+            "i": 1,
+            "x": "D",
+            "p": 10,
+            "s": 2,
+        },
+    ).model_copy(update={"stream_mode": "test"})
+
+    assert normalize_alpaca_message(message) is None
