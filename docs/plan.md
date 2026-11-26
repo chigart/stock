@@ -494,15 +494,15 @@ If the canonical schema must change:
 2. Update serialization and deserialization.
 3. Update validation.
 4. Update documentation.
-5. Preserve compatibility with existing schema version 1 events.
-6. Increment the schema version for incompatible changes.
+5. Introduce schema version 2 for the Alpaca-capable canonical contract; version 1 payloads are not supported.
+6. Update synthetic event generation to emit schema version 2.
 
 Do not silently change the meaning of existing fields.
 
 Acceptance criteria:
 
 - Real Alpaca data can be represented.
-- Existing synthetic events remain readable.
+- Existing synthetic event generation produces valid schema version 2 events.
 - Schema changes are documented.
 - Decimal precision is preserved.
 

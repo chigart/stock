@@ -42,7 +42,7 @@ def test_common_fields_are_generated_explicit_and_utc() -> None:
     assert first.event_id != second.event_id
     assert isinstance(first.event_id, UUID)
     assert first.event_type == "trade"
-    assert first.schema_version == 1
+    assert first.schema_version == 2
     assert first.source == "synthetic"
     assert first.event_time.utcoffset() == timedelta(0)
 
@@ -51,7 +51,7 @@ def test_common_fields_reject_invalid_values_and_extra_fields() -> None:
     for overrides in (
         {"event_id": "not-a-uuid"},
         {"event_type": "quote"},
-        {"schema_version": 2},
+        {"schema_version": 1},
         {"source": "exchange"},
     ):
         with pytest.raises(ValidationError):
@@ -116,7 +116,8 @@ def test_invalid_quotes_fail_validation(overrides: dict[str, object]) -> None:
         "ask_price": Decimal("101"),
         "bid_size": Decimal("10"),
         "ask_size": Decimal("12"),
-        "exchange": "XNAS",
+        "bid_exchange": "XNAS",
+        "ask_exchange": "XNYS",
         "currency": "USD",
     }
     values.update(overrides)
@@ -177,6 +178,27 @@ def test_serialization_round_trip_preserves_decimal_precision() -> None:
     assert deserialize_event(payload) == event
 
 
+def test_alpaca_trade_metadata_and_conditions_round_trip() -> None:
+    event = make_trade(
+        source="alpaca",
+        provider_feed="iex",
+        received_at=datetime(2026, 1, 2, 15, 30, 1, tzinfo=timezone.utc),
+        trade_id="123456",
+        conditions=["@", "I"],
+        tape="C",
+        currency=None,
+    )
+
+    data = json.loads(serialize_event(event))
+
+    assert data["schema_version"] == 2
+    assert data["source"] == "alpaca"
+    assert data["provider_feed"] == "iex"
+    assert data["price"] == "123.4500"
+    assert data["conditions"] == ["@", "I"]
+    assert deserialize_event(serialize_event(event)) == event
+
+
 @pytest.mark.parametrize(
     "event",
     [
@@ -188,7 +210,8 @@ def test_serialization_round_trip_preserves_decimal_precision() -> None:
             ask_price=Decimal("101"),
             bid_size=Decimal("10"),
             ask_size=Decimal("12"),
-            exchange="XNAS",
+            bid_exchange="XNAS",
+            ask_exchange="XNYS",
             currency="USD",
         ),
         make_bar(),
@@ -208,9 +231,9 @@ def test_helpers_and_deserializer_reject_invalid_payloads() -> None:
     with pytest.raises(ValueError, match="Unsupported event type"):
         get_event_type(b'{"event_type":"other"}')
     with pytest.raises(ValueError, match="Unsupported schema version"):
-        validate_schema_version(b'{"schema_version":2}')
+        validate_schema_version(b'{"schema_version":1}')
     with pytest.raises(ValueError, match="Unsupported schema version"):
-        deserialize_event(b'{"event_type":"trade","schema_version":2}')
+        deserialize_event(b'{"event_type":"trade","schema_version":1}')
 
 
 def test_documented_json_examples_validate() -> None:

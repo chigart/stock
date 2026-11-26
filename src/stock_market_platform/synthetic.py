@@ -114,7 +114,8 @@ class SyntheticMarketDataGenerator:
             ask_price=mid_price + spread,
             bid_size=self._random_decimal(*instrument.quantity_bounds),
             ask_size=self._random_decimal(*instrument.quantity_bounds),
-            exchange="XNAS",
+            bid_exchange="XNAS",
+            ask_exchange="XNAS",
             currency="USD",
         )
 

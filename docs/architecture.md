@@ -30,9 +30,11 @@ environment-configured Kafka connectivity and topic management, and a
 reliable Kafka producer with delivery reporting and a manually committing
 Kafka consumer. Its Alpaca adapter uses one authenticated `StockDataStream`,
 validates trade, quote, minute-bar, updated-bar, correction, and cancellation
-messages, and passes provider envelopes to an injected ingestion callback.
-Provider messages are not yet published to Kafka or converted to canonical
-events; those contracts and outputs are subsequent milestones. Producer
+messages, and passes validated raw envelopes to an injected ingestion
+callback. Raw Alpaca envelopes have a separate JSON codec that retains the
+original provider payload. Canonical schema version 2 represents Alpaca trade,
+quote, and minute-bar fields alongside synthetic events. Provider messages are
+not yet published to Kafka or converted to canonical events. Producer
 delivery and consumer processing logs expose topic, partition, key, and offset;
 the consumer also logs group assignment changes for local partitioning
 demonstrations. The consumer supports a controlled pre-commit failure for

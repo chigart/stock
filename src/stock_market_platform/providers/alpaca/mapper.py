@@ -1,10 +1,15 @@
 from collections.abc import Mapping
-from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Literal, TypeAlias
 
 from stock_market_platform.providers.alpaca.config import AlpacaFeed
 from stock_market_platform.providers.alpaca.exceptions import AlpacaMessageError
+from stock_market_platform.providers.alpaca.raw import (
+    AlpacaMessageType,
+    RawProviderMessage,
+)
+
+AlpacaProviderMessage = RawProviderMessage
 
 AlpacaHandlerKind: TypeAlias = Literal[
     "trade",
@@ -14,16 +19,6 @@ AlpacaHandlerKind: TypeAlias = Literal[
     "trade_correction",
     "trade_cancel",
 ]
-AlpacaMessageType: TypeAlias = Literal[
-    "trade",
-    "quote",
-    "minute_bar",
-    "updated_bar",
-    "trade_correction",
-    "trade_cancellation",
-    "trade_cancel_error",
-]
-
 _HANDLER_CODES: dict[AlpacaHandlerKind, str] = {
     "trade": "t",
     "quote": "q",
@@ -51,22 +46,11 @@ _REQUIRED_FIELDS: dict[AlpacaMessageType, frozenset[str]] = {
 }
 
 
-@dataclass(frozen=True)
-class AlpacaProviderMessage:
-    """A validated provider message with unchanged source fields."""
-
-    provider: Literal["alpaca"]
-    feed: AlpacaFeed
-    message_type: AlpacaMessageType
-    symbol: str
-    provider_event_time: datetime
-    received_at: datetime
-    payload: dict[str, object]
-
-
 def _utc_datetime(value: object, field_name: str) -> datetime:
     if not isinstance(value, str):
-        raise AlpacaMessageError(f"Alpaca message field {field_name!r} must be a timestamp")
+        raise AlpacaMessageError(
+            f"Alpaca message field {field_name!r} must be a timestamp"
+        )
     try:
         parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
     except ValueError as error:
@@ -116,11 +100,15 @@ def map_alpaca_message(
     symbol = payload.get("S")
     if not isinstance(symbol, str) or not symbol.strip():
         raise AlpacaMessageError(f"Alpaca {message_type} message has an invalid symbol")
+    if any(not isinstance(field, str) for field in payload):
+        raise AlpacaMessageError(
+            f"Alpaca {message_type} message contains a non-string field name"
+        )
 
     if received_at.tzinfo is None or received_at.utcoffset() is None:
         raise AlpacaMessageError("received_at must include a timezone")
 
-    return AlpacaProviderMessage(
+    return RawProviderMessage(
         provider="alpaca",
         feed=feed,
         message_type=message_type,

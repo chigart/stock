@@ -17,22 +17,24 @@ from pydantic import (
 )
 
 EventType: TypeAlias = Literal["trade", "quote", "bar"]
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 
 class MarketEventBase(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     event_id: UUID = Field(default_factory=uuid4)
-    schema_version: Literal[1] = SCHEMA_VERSION
-    source: Literal["synthetic"] = "synthetic"
+    schema_version: Literal[2] = SCHEMA_VERSION
+    source: Literal["synthetic", "alpaca"] = "synthetic"
+    provider_feed: str | None = Field(default=None, min_length=1)
     event_time: AwareDatetime
+    received_at: AwareDatetime | None = None
     symbol: str = Field(min_length=1)
 
-    @field_validator("event_time")
+    @field_validator("event_time", "received_at")
     @classmethod
-    def normalize_event_time(cls, value: datetime) -> datetime:
-        return value.astimezone(timezone.utc)
+    def normalize_timestamps(cls, value: datetime | None) -> datetime | None:
+        return value.astimezone(timezone.utc) if value is not None else None
 
 
 class TradeEvent(MarketEventBase):
@@ -42,7 +44,9 @@ class TradeEvent(MarketEventBase):
     price: Decimal = Field(gt=0)
     quantity: Decimal = Field(gt=0)
     exchange: str
-    currency: str = Field(pattern=r"^[A-Z]{3}$")
+    currency: str | None = Field(default=None, pattern=r"^[A-Z]{3}$")
+    conditions: list[str] | None = None
+    tape: str | None = None
 
 
 class QuoteEvent(MarketEventBase):
@@ -52,8 +56,11 @@ class QuoteEvent(MarketEventBase):
     ask_price: Decimal = Field(gt=0)
     bid_size: Decimal = Field(ge=0)
     ask_size: Decimal = Field(ge=0)
-    exchange: str
-    currency: str = Field(pattern=r"^[A-Z]{3}$")
+    bid_exchange: str
+    ask_exchange: str
+    currency: str | None = Field(default=None, pattern=r"^[A-Z]{3}$")
+    conditions: list[str] | None = None
+    tape: str | None = None
 
     @model_validator(mode="after")
     def ask_not_below_bid(self) -> "QuoteEvent":
@@ -73,6 +80,8 @@ class BarEvent(MarketEventBase):
     low: Decimal = Field(gt=0)
     close: Decimal = Field(gt=0)
     volume: Decimal = Field(ge=0)
+    vwap: Decimal | None = Field(default=None, gt=0)
+    trade_count: int | None = Field(default=None, ge=0)
 
     @field_validator("window_start", "window_end")
     @classmethod
@@ -83,6 +92,8 @@ class BarEvent(MarketEventBase):
     def validate_bar(self) -> "BarEvent":
         if self.window_end <= self.window_start:
             raise ValueError("window_end must be later than window_start")
+        if self.event_time != self.window_end:
+            raise ValueError("event_time must match window_end")
         if self.high < max(self.open, self.close):
             raise ValueError("high must be greater than or equal to open and close")
         if self.low > min(self.open, self.close):
@@ -126,7 +137,7 @@ def validate_schema_version(payload: bytes) -> None:
 def serialize_event(event: MarketEvent) -> bytes:
     validated_event = _MARKET_EVENT_ADAPTER.validate_python(event)
     return json.dumps(
-        validated_event.model_dump(mode="json"),
+        validated_event.model_dump(mode="json", exclude_none=True),
         ensure_ascii=False,
         separators=(",", ":"),
     ).encode("utf-8")

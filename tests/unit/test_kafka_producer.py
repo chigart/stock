@@ -76,7 +76,8 @@ def _events() -> tuple[TradeEvent, QuoteEvent, BarEvent]:
             ask_price=Decimal("101"),
             bid_size=Decimal("2"),
             ask_size=Decimal("3"),
-            exchange="XNAS",
+            bid_exchange="XNAS",
+            ask_exchange="XNYS",
             currency="USD",
         ),
         BarEvent(

@@ -63,7 +63,9 @@ async sink receives an `AlpacaProviderMessage` with the original provider
 payload, feed, event timestamp, and local receipt timestamp. A sink is required
 so messages are never silently discarded. This phase does not yet include a
 Kafka sink or canonical-event conversion; do not treat the callback alone as
-durable storage.
+durable storage. The raw envelope has a dedicated JSON codec, and the canonical
+field mappings and conversion rules are documented in the
+[Alpaca event mapping](ingestion/alpaca-event-mapping.md).
 
 ## Stream data and API behavior
 
