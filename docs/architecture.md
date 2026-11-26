@@ -51,10 +51,14 @@ ingestion lifecycle coordinates the Alpaca stream, bounded raw-first Kafka
 publishing, signal-driven shutdown, producer flushing, periodic statistics,
 and connection-gap reporting. It relies on the pinned Alpaca SDK's single
 reconnect loop, which re-authenticates and resends registered subscriptions.
-reconnection does not recover events missed while disconnected. The CLI
+Reconnection does not recover events missed while disconnected. The CLI
 supports Alpaca symbols, channel selection, provider-only dry runs, and the
 documented FAKEPACA test stream. A backend API, frontend, Spark jobs, and
 Airflow orchestration are not implemented.
+
+See the [ingestion architecture](ingestion/architecture.md) for provider
+responsibilities and topic flow, and [market-data limitations](ingestion/data-limitations.md)
+for feed coverage, delivery gaps, and data-use constraints.
 
 The market topics (`market.trades`, `market.quotes`, and `market.bars`) are
 created with three partitions, replication factor one, delete cleanup, and

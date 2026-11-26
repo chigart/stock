@@ -3,9 +3,10 @@
 ## Role in the platform
 
 Kafka is the local event broker for market data. The current implementation
-publishes synthetic trade, quote, and bar events and consumes validated events
-for structured logging. It does not yet include a live market-data source or
-downstream storage/processing service.
+publishes synthetic trade, quote, and bar events, ingests Alpaca stock data
+through its WebSocket stream, and consumes validated canonical events for
+structured logging. It does not yet include downstream storage or processing
+services.
 
 The broker runs as a single-node KRaft service in Docker Compose. Its data is
 persisted in the `kafka_data` named volume. The host application connects

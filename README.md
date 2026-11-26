@@ -78,24 +78,9 @@ python3 -m venv .venv
 python -m pip install -e ".[dev]"
 ```
 
-Alpaca credentials and feed settings are documented in the
-[Alpaca market-data setup guide](docs/alpaca.md). The settings are optional for
-unrelated commands. Start Alpaca ingestion after initializing Kafka topics:
-
-```bash
-python -m stock_market_platform ingest alpaca \
-  --symbols AAPL MSFT NVDA \
-  --channels trades quotes bars
-```
-
-Use `--dry-run` to validate and summarize provider messages without Kafka
-publishing. For Alpaca's test stream, omit live symbols (or use
-`--symbols FAKEPACA`); test mode always requires that test symbol:
-
-```bash
-python -m stock_market_platform ingest alpaca \
-  --channels trades quotes bars --test-stream --dry-run
-```
+Alpaca credentials and feed settings are optional for unrelated commands.
+Follow the [Alpaca ingestion workflow](#alpaca-ingestion-workflow) after
+installing the package.
 
 The application reads `KAFKA_BOOTSTRAP_SERVERS` and `KAFKA_CLIENT_ID` from the
 environment, with `.env` values used when present and environment variables
@@ -115,6 +100,70 @@ make kafka-topics-init
 The command is safe to repeat: it creates missing topics, preserves existing
 topics, including the raw Alpaca topic, and reports any configuration mismatch
 without changing their partition counts or deleting data.
+
+### Alpaca ingestion workflow
+
+1. Copy `.env.example` to `.env` if you have not already, then set
+   `ALPACA_API_KEY` and `ALPACA_SECRET_KEY` locally. Set `ALPACA_FEED=iex`,
+   `ALPACA_SYMBOLS=AAPL,MSFT,NVDA`, and
+   `ALPACA_CHANNELS=trades,quotes,bars` as needed. Do not commit `.env`.
+   See the [Alpaca setup guide](docs/ingestion/alpaca.md) for account
+   requirements and all settings.
+2. Start the local broker and initialize its topics:
+
+   ```bash
+   make up
+   make kafka-topics-init
+   ```
+
+3. Check connectivity with Alpaca's FAKEPACA test stream. The Make target
+   publishes tagged raw test messages only; they are never normalized into
+   canonical market topics:
+
+   ```bash
+   make ingest-alpaca-test
+   ```
+
+4. To connect to the configured live feed without Kafka publishing, run the
+   dry-run target:
+
+   ```bash
+   make ingest-alpaca-dry-run
+   ```
+
+5. To publish live raw and supported canonical events to Kafka, run:
+
+   ```bash
+   make ingest-alpaca
+   ```
+
+6. Inspect canonical events with `make kafka-consume`. To inspect a bounded
+   sample of raw Alpaca records locally, use:
+
+   ```bash
+   docker compose --env-file .env -f infrastructure/docker-compose.yml \
+     exec -T kafka /opt/kafka/bin/kafka-console-consumer.sh \
+     --bootstrap-server localhost:9092 \
+     --topic market.raw.alpaca --from-beginning --max-messages 5 \
+     --property print.key=true --property key.separator=:
+   ```
+
+   Raw records contain provider data; keep this output local and private.
+7. Run tests. The ingestion integration target requires the local services
+   and integration settings; normal unit tests do not require Alpaca
+   credentials:
+
+   ```bash
+   make test-unit
+   make test-ingestion
+   make test-integration
+   ```
+
+The `make ingest-alpaca*` targets run until stopped with Ctrl-C. For custom
+symbols/channels or a test-stream dry run, invoke
+`python -m stock_market_platform ingest alpaca --help` and use the CLI options
+directly. Optional external provider smoke tests are documented in the
+[Alpaca setup guide](docs/ingestion/alpaca.md).
 Inspect topics with `make kafka-topics-list` and
 `make kafka-topics-describe`.
 

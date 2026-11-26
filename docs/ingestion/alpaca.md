@@ -76,6 +76,29 @@ python -m stock_market_platform ingest alpaca \
   --channels trades quotes bars --test-stream --dry-run
 ```
 
+### Optional external smoke tests
+
+Normal pytest runs exclude external checks and do not require Alpaca
+credentials. To verify the test stream manually, set the API credentials in
+`.env` or the environment and run:
+
+```bash
+python -m pytest -o addopts= -m external \
+  tests/external/test_alpaca_smoke.py -k test_stream -v
+```
+
+After the test-stream check passes, the configured IEX feed can be checked
+while the stock market is open:
+
+```bash
+RUN_ALPACA_LIVE_SMOKE=1 python -m pytest -o addopts= -m external \
+  tests/external/test_alpaca_smoke.py -k configured_iex -v
+```
+
+The test-stream smoke test asserts that received messages are marked
+`stream_mode=test` and use `FAKEPACA`. The live check requires
+`ALPACA_FEED=iex`; do not run it outside market hours expecting a message.
+
 ## Feed and subscription constraints
 
 The current Trading API Basic subscription provides real-time IEX stock data,
@@ -120,7 +143,7 @@ canonical Kafka writes are not atomic; canonical publishing is skipped if raw
 delivery is not confirmed, while a later canonical failure may leave a
 raw-only record. The raw envelope has a dedicated JSON codec, and the canonical
 field mappings and conversion rules are documented in the
-[Alpaca event mapping](ingestion/alpaca-event-mapping.md).
+[Alpaca event mapping](alpaca-event-mapping.md).
 
 ## Stream data and API behavior
 
