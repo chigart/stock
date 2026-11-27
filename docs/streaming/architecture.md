@@ -1,0 +1,123 @@
+# Streaming architecture
+
+## Scope and topic flow
+
+The local Spark Structured Streaming pipeline consumes canonical schema-v2
+events from the existing market topics. It validates and processes each event
+type independently, then publishes processed events and trade-window
+aggregates to Kafka.
+
+```text
+market.trades ─┐
+market.quotes ─┼─> Spark Structured Streaming ─┬─> market.processed.trades
+market.bars ───┘                               ├─> market.processed.quotes
+                                               ├─> market.processed.bars
+                                               ├─> market.analytics.trade_1m
+                                               └─> market.dlq
+```
+
+| Topic | Purpose |
+|---|---|
+| `market.trades` | Canonical trade input; schema v2 |
+| `market.quotes` | Canonical quote input; schema v2 |
+| `market.bars` | Canonical bar input; schema v2 |
+| `market.processed.trades` | Valid, deduplicated trade events |
+| `market.processed.quotes` | Valid, deduplicated quote events |
+| `market.processed.bars` | Valid, deduplicated bar events |
+| `market.analytics.trade_1m` | Finalized one-minute, per-symbol trade aggregates |
+| `market.dlq` | Malformed or schema-validity failures with source record details |
+
+The existing producer keys market events by normalized symbol. The streaming
+pipeline preserves that key for processed and aggregate records, keeping a
+symbol's Kafka records partitioned consistently within each topic. Kafka
+ordering is per partition, not global.
+
+## Processing stages
+
+1. Read Kafka key, value, topic, partition, offset, and Kafka record timestamp.
+2. Parse the value with the explicit schema for that input topic; do not infer
+   schemas from records.
+3. Validate the canonical event type, schema version, required fields, and
+   event-specific data-quality rules.
+4. Route parse and validation failures to `market.dlq`, retaining the original
+   value and Kafka source coordinates.
+5. Deduplicate valid events using the event-type-specific keys below.
+6. Apply event-time watermarks to bounded streaming state.
+7. Publish the unchanged canonical event to its processed topic. Derive
+   one-minute trade aggregates from valid, deduplicated trades only.
+
+Processed event values retain the canonical schema-v2 JSON representation.
+Processing time and source Kafka coordinates belong in Kafka headers, not
+extra JSON properties, so existing canonical event deserializers remain
+compatible. Output payload and header definitions are in
+[streaming event contracts](event-contracts.md).
+
+## Event time, windows, and late data
+
+Canonical `event_time` is timezone-aware and normalized to UTC. It represents
+the provider event time for trades and quotes. For bars it is the end of the
+bar interval, equal to `window_end`; it is not the bar's start time.
+`received_at` is the application's receipt time when available, while the
+Kafka record timestamp is broker/client metadata. These timestamps are not
+interchangeable.
+
+Spark parses event timestamps as UTC and uses `event_time` for watermarking,
+deduplication state, and aggregation. Trade aggregates use tumbling one-minute
+windows, grouped by symbol. The configured defaults are a two-minute
+watermark delay, a one-minute window, and a ten-second processing trigger.
+Window boundaries are UTC epoch-aligned; the aggregate's `window_start` is
+inclusive and `window_end` is exclusive.
+
+Events within the watermark delay can contribute when they arrive out of
+order. Once Spark's watermark has advanced past an event's time, that event
+may be excluded from a stateful result and its deduplication state may have
+expired. Such events are not retroactively added to a finalized aggregate.
+The source topics retain records for seven days, allowing an operator to
+replay data for recovery or backfill; replaying does not itself correct an
+already published result. Monitor streaming query progress and late-record
+metrics so watermark effects are visible.
+
+## Deduplication
+
+Deduplication is scoped to the source/provider as well as the event identity
+to avoid collisions between feeds:
+
+- **Trades:** `source + provider_feed + symbol + trade_id`. For events without
+  a provider feed, the absent feed is treated consistently as null.
+- **Quotes:** a deterministic fingerprint of `source`, `provider_feed`,
+  `symbol`, `event_time`, bid/ask prices and sizes, bid/ask exchanges,
+  conditions, and tape. Identical quote snapshots collapse; snapshots that
+  differ in any of these fields remain distinct.
+- **Bars:** `source + provider_feed + symbol + interval + window_start`.
+
+The keys are retained only within the configured watermark/state horizon.
+Duplicates arriving after state expires may be emitted again. This is bounded
+streaming deduplication, not permanent global uniqueness.
+
+## Checkpointing, recovery, and delivery
+
+Each streaming query has a stable, query-specific checkpoint directory under
+`SPARK_CHECKPOINT_DIR`. Checkpoints store source progress and stateful operator
+state. Restart a query with its original checkpoint to resume; for a new query
+without a checkpoint, the configured Kafka starting offsets apply. When a
+checkpoint exists, Spark resumes from its recorded offsets rather than
+reapplying `startingOffsets`. Do not share a checkpoint between different
+queries or remove it as a routine restart step.
+
+Kafka input is replayable from committed/checkpointed offsets. A failed
+checkpointed query resumes from its last committed micro-batch and rebuilds
+state from the checkpoint. If a checkpoint is lost, starting a new query can
+reprocess retained source records and emit duplicates.
+
+Spark's Kafka sink is at-least-once: a retry or recovery can publish an output
+record more than once. Checkpointing does not make Kafka output and Spark
+progress an atomic transaction. Downstream consumers should use event or
+aggregate identity to handle duplicates. This local single-broker setup has
+replication factor one and provides no broker redundancy; no end-to-end
+exactly-once guarantee is claimed.
+
+Invalid input is retained in the DLQ with its original payload and source
+coordinates. Operational or sink failures fail the query rather than being
+reported as successful processing; the checkpoint permits restart and
+replay. Credentials and sensitive configuration must not be copied into
+payloads, headers, or logs.
