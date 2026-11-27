@@ -91,16 +91,26 @@ Deduplication is scoped to the source/provider as well as the event identity
 to avoid collisions between feeds:
 
 - **Trades:** `source + provider_feed + symbol + trade_id`. For events without
-  a provider feed, the absent feed is treated consistently as null.
+  a provider feed, the absent feed is treated consistently as null. The
+  canonical `trade_id` carries the provider trade identifier.
 - **Quotes:** a deterministic fingerprint of `source`, `provider_feed`,
   `symbol`, `event_time`, bid/ask prices and sizes, bid/ask exchanges,
   conditions, and tape. Identical quote snapshots collapse; snapshots that
-  differ in any of these fields remain distinct.
+  differ in any of these fields remain distinct. Conditions are compared in
+  their serialized array order.
 - **Bars:** `source + provider_feed + symbol + interval + window_start`.
 
+For bars, the first valid event observed for a bar identity wins within the
+watermark horizon. A later event for the same interval is discarded rather
+than emitted as a separate bar; canonical events do not carry a revision
+marker, so this pipeline does not reconcile bar revisions. Alpaca updated-bar
+messages remain raw-only at ingestion and can be replayed for a separate
+revision-aware process.
+
 The keys are retained only within the configured watermark/state horizon.
-Duplicates arriving after state expires may be emitted again. This is bounded
-streaming deduplication, not permanent global uniqueness.
+Duplicates arriving after state expires may be emitted again. Events arriving
+later than the watermark may be dropped by Spark. This is bounded streaming
+deduplication, not permanent global uniqueness.
 
 ## Checkpointing, recovery, and delivery
 
@@ -136,7 +146,8 @@ payloads, headers, or logs.
 
 The repository includes explicit Kafka JSON source schemas, canonical topic
 readers, per-event Spark validation and valid/invalid stream separation,
-original-byte-preserving DLQ serialization to `market.dlq`, reusable Kafka
-serialization and checkpointed sink helpers, and idempotent output-topic
-initialization. Deduplication, window aggregation, and a runnable end-to-end
-streaming application remain future work.
+original-byte-preserving DLQ serialization to `market.dlq`, watermark-bounded
+deduplication for trades, quotes, and bars, reusable Kafka serialization and
+checkpointed sink helpers, and idempotent output-topic initialization. Window
+aggregation and a runnable end-to-end streaming application remain future
+work.
