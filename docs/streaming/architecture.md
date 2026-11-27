@@ -27,6 +27,12 @@ market.bars ───┘                               ├─> market.processed.
 | `market.analytics.trade_1m` | Finalized one-minute, per-symbol trade aggregates |
 | `market.dlq` | Malformed or schema-validity failures with source record details |
 
+The five output topics are initialized by the
+`python -m stock_market_platform topics init` command with three partitions,
+replication factor one, delete cleanup, and seven-day retention.
+Initialization is idempotent: existing topics are verified and configuration
+mismatches are reported, not changed.
+
 The existing producer keys market events by normalized symbol. The streaming
 pipeline preserves that key for processed and aggregate records, keeping a
 symbol's Kafka records partitioned consistently within each topic. Kafka
@@ -97,12 +103,14 @@ streaming deduplication, not permanent global uniqueness.
 ## Checkpointing, recovery, and delivery
 
 Each streaming query has a stable, query-specific checkpoint directory under
-`SPARK_CHECKPOINT_DIR`. Checkpoints store source progress and stateful operator
-state. Restart a query with its original checkpoint to resume; for a new query
-without a checkpoint, the configured Kafka starting offsets apply. When a
-checkpoint exists, Spark resumes from its recorded offsets rather than
-reapplying `startingOffsets`. Do not share a checkpoint between different
-queries or remove it as a routine restart step.
+`SPARK_CHECKPOINT_DIR/kafka/<query-name>`. Checkpoints store source progress and
+stateful operator state. Restart a query with its original checkpoint to
+resume; for a new query without a checkpoint,
+`SPARK_KAFKA_STARTING_OFFSETS` applies (default `earliest`; `latest` and
+explicit topic/partition offset JSON are also supported). When a checkpoint
+exists, Spark resumes from its recorded offsets rather than reapplying
+`startingOffsets`. Do not share a checkpoint between different queries or
+remove it as a routine restart step.
 
 Kafka input is replayable from committed/checkpointed offsets. A failed
 checkpointed query resumes from its last committed micro-batch and rebuilds
@@ -121,3 +129,11 @@ coordinates. Operational or sink failures fail the query rather than being
 reported as successful processing; the checkpoint permits restart and
 replay. Credentials and sensitive configuration must not be copied into
 payloads, headers, or logs.
+
+## Implementation status
+
+The repository includes explicit Kafka JSON source schemas, canonical topic
+readers, reusable Kafka serialization and checkpointed sink helpers, and
+idempotent output-topic initialization. Data-quality routing, deduplication,
+window aggregation, and a runnable end-to-end streaming application remain
+future work.

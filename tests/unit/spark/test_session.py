@@ -72,6 +72,7 @@ def test_create_spark_session_applies_local_spark_configuration(
         "master": "local[1]",
         "app_name": "test-stream",
         "spark.driver.memory": "2g",
+        "spark.sql.session.timeZone": "UTC",
         "spark.sql.streaming.checkpointLocation": "/tmp/test-checkpoints",
         "spark.sql.shuffle.partitions": 2,
         "spark.default.parallelism": 2,

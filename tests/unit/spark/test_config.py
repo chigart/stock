@@ -26,6 +26,7 @@ def test_spark_settings_defaults_and_environment_values() -> None:
             "SPARK_DRIVER_MEMORY": "2g",
             "SPARK_SHUFFLE_PARTITIONS": "2",
             "SPARK_LOG_LEVEL": "INFO",
+            "SPARK_KAFKA_STARTING_OFFSETS": '{"market.trades":{"0":12,"1":-2}}',
             "STREAMING_WATERMARK_DELAY": "5 minutes",
             "STREAMING_WINDOW_DURATION": "30 seconds",
             "STREAMING_TRIGGER_INTERVAL": "1 second",
@@ -39,6 +40,7 @@ def test_spark_settings_defaults_and_environment_values() -> None:
     assert settings.driver_memory == "2g"
     assert settings.shuffle_partitions == 2
     assert settings.log_level == "INFO"
+    assert settings.kafka_starting_offsets == '{"market.trades":{"0":12,"1":-2}}'
     assert settings.watermark_delay == "5 minutes"
     assert settings.window_duration == "30 seconds"
     assert settings.trigger_interval == "1 second"
@@ -55,8 +57,19 @@ def test_spark_settings_defaults_and_environment_values() -> None:
         ("watermark_delay", "0 seconds"),
         ("window_duration", "one minute"),
         ("trigger_interval", "10"),
+        ("kafka_starting_offsets", "invalid"),
+        ("kafka_starting_offsets", '{"market.trades":{"-1":0}}'),
+        ("kafka_starting_offsets", '{"market.trades":{"0":-3}}'),
     ],
 )
 def test_spark_settings_reject_invalid_values(field: str, value: object) -> None:
     with pytest.raises(ValidationError):
         SparkSettings.model_validate({field: value})
+
+
+@pytest.mark.parametrize(
+    "offsets",
+    ["earliest", "latest", '{"market.trades":{"0":-2,"1":14}}'],
+)
+def test_spark_settings_accept_supported_starting_offsets(offsets: str) -> None:
+    assert SparkSettings(kafka_starting_offsets=offsets).kafka_starting_offsets == offsets

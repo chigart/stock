@@ -1,3 +1,4 @@
+import json
 import os
 import re
 from collections.abc import Mapping
@@ -75,6 +76,7 @@ class SparkSettings(BaseModel):
     log_level: Literal[
         "ALL", "DEBUG", "ERROR", "FATAL", "INFO", "OFF", "TRACE", "WARN"
     ] = "WARN"
+    kafka_starting_offsets: str = "earliest"
     watermark_delay: str = "2 minutes"
     window_duration: str = "1 minute"
     trigger_interval: str = "10 seconds"
@@ -98,6 +100,45 @@ class SparkSettings(BaseModel):
     def validate_driver_memory(cls, value: str) -> str:
         if not _SPARK_MEMORY_PATTERN.fullmatch(value):
             raise ValueError("driver memory must be a positive size such as '4g'")
+        return value
+
+    @field_validator("kafka_starting_offsets")
+    @classmethod
+    def validate_kafka_starting_offsets(cls, value: str) -> str:
+        if value in ("earliest", "latest"):
+            return value
+
+        try:
+            offsets = json.loads(value)
+        except json.JSONDecodeError as error:
+            raise ValueError(
+                "Kafka starting offsets must be 'earliest', 'latest', or a JSON "
+                "topic-to-partition offset map"
+            ) from error
+
+        if not isinstance(offsets, dict) or not offsets:
+            raise ValueError("Kafka starting offsets JSON must be a non-empty object")
+        for topic, partitions in offsets.items():
+            if (
+                not isinstance(topic, str)
+                or not topic
+                or not isinstance(partitions, dict)
+                or not partitions
+            ):
+                raise ValueError(
+                    "Kafka starting offsets must map topic names to partition offsets"
+                )
+            for partition, offset in partitions.items():
+                if (
+                    not isinstance(partition, str)
+                    or not partition.isdecimal()
+                    or type(offset) is not int
+                    or offset < -2
+                ):
+                    raise ValueError(
+                        "Kafka partition offsets must be non-negative partition "
+                        "numbers and offsets of -2, -1, or greater"
+                    )
         return value
 
     @field_validator("watermark_delay", "window_duration", "trigger_interval")
@@ -141,6 +182,9 @@ def load_spark_settings(
             "driver_memory": values.get("SPARK_DRIVER_MEMORY", "4g"),
             "shuffle_partitions": values.get("SPARK_SHUFFLE_PARTITIONS", "4"),
             "log_level": values.get("SPARK_LOG_LEVEL", "WARN"),
+            "kafka_starting_offsets": values.get(
+                "SPARK_KAFKA_STARTING_OFFSETS", "earliest"
+            ),
             "watermark_delay": values.get("STREAMING_WATERMARK_DELAY", "2 minutes"),
             "window_duration": values.get("STREAMING_WINDOW_DURATION", "1 minute"),
             "trigger_interval": values.get("STREAMING_TRIGGER_INTERVAL", "10 seconds"),

@@ -47,7 +47,40 @@ RAW_ALPACA_TOPIC = TopicDefinition(
     config={"cleanup.policy": "delete", "retention.ms": RETENTION_MS},
 )
 
-REQUIRED_TOPICS = (*MARKET_TOPICS, RAW_ALPACA_TOPIC)
+OUTPUT_TOPICS = (
+    TopicDefinition(
+        name="market.processed.trades",
+        partitions=3,
+        replication_factor=1,
+        config={"cleanup.policy": "delete", "retention.ms": RETENTION_MS},
+    ),
+    TopicDefinition(
+        name="market.processed.quotes",
+        partitions=3,
+        replication_factor=1,
+        config={"cleanup.policy": "delete", "retention.ms": RETENTION_MS},
+    ),
+    TopicDefinition(
+        name="market.processed.bars",
+        partitions=3,
+        replication_factor=1,
+        config={"cleanup.policy": "delete", "retention.ms": RETENTION_MS},
+    ),
+    TopicDefinition(
+        name="market.analytics.trade_1m",
+        partitions=3,
+        replication_factor=1,
+        config={"cleanup.policy": "delete", "retention.ms": RETENTION_MS},
+    ),
+    TopicDefinition(
+        name="market.dlq",
+        partitions=3,
+        replication_factor=1,
+        config={"cleanup.policy": "delete", "retention.ms": RETENTION_MS},
+    ),
+)
+
+REQUIRED_TOPICS = (*MARKET_TOPICS, RAW_ALPACA_TOPIC, *OUTPUT_TOPICS)
 
 
 class TopicConfigurationError(RuntimeError):

@@ -7,6 +7,7 @@ from confluent_kafka import KafkaError
 from stock_market_platform.kafka.admin import TopicMetadata
 from stock_market_platform.kafka.topics import (
     MARKET_TOPICS,
+    OUTPUT_TOPICS,
     RAW_ALPACA_TOPIC,
     REQUIRED_TOPICS,
     RETENTION_MS,
@@ -99,7 +100,23 @@ def test_raw_alpaca_topic_definition_is_centralized() -> None:
         "cleanup.policy": "delete",
         "retention.ms": RETENTION_MS,
     }
-    assert REQUIRED_TOPICS == (*MARKET_TOPICS, RAW_ALPACA_TOPIC)
+    assert REQUIRED_TOPICS == (*MARKET_TOPICS, RAW_ALPACA_TOPIC, *OUTPUT_TOPICS)
+
+
+def test_output_topic_definitions_are_local_and_retained() -> None:
+    assert [topic.name for topic in OUTPUT_TOPICS] == [
+        "market.processed.trades",
+        "market.processed.quotes",
+        "market.processed.bars",
+        "market.analytics.trade_1m",
+        "market.dlq",
+    ]
+    assert all(topic.partitions == 3 for topic in OUTPUT_TOPICS)
+    assert all(topic.replication_factor == 1 for topic in OUTPUT_TOPICS)
+    assert all(
+        topic.config == {"cleanup.policy": "delete", "retention.ms": RETENTION_MS}
+        for topic in OUTPUT_TOPICS
+    )
 
 
 def test_initialize_topics_creates_then_preserves_existing_topics() -> None:
@@ -111,7 +128,7 @@ def test_initialize_topics_creates_then_preserves_existing_topics() -> None:
 
     assert first_result == tuple((topic.name, True) for topic in REQUIRED_TOPICS)
     assert second_result == tuple((topic.name, False) for topic in REQUIRED_TOPICS)
-    assert len(fake_admin.topics) == 4
+    assert len(fake_admin.topics) == 9
     assert set(fake_admin.topics) == {topic.name for topic in REQUIRED_TOPICS}
     first_describe = fake_admin.operations.index("describe:market.trades")
     assert all(

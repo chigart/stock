@@ -19,6 +19,7 @@ def create_spark_session(settings: SparkSettings | None = None) -> SparkSession:
         .master(spark_settings.master)
         .appName(spark_settings.app_name)
         .config("spark.driver.memory", spark_settings.driver_memory)
+        .config("spark.sql.session.timeZone", "UTC")
         .config(
             "spark.sql.streaming.checkpointLocation",
             str(spark_settings.checkpoint_dir),

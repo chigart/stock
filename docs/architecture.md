@@ -54,9 +54,9 @@ reconnect loop, which re-authenticates and resends registered subscriptions.
 Reconnection does not recover events missed while disconnected. The CLI
 supports Alpaca symbols, channel selection, provider-only dry runs, and the
 documented FAKEPACA test stream. Local Spark configuration is available, and
-the streaming design and output contracts are documented, but Spark streaming
-jobs are not implemented. A backend API, frontend, and Airflow orchestration
-are also not implemented.
+Kafka streaming source and sink helpers are implemented and the processing
+design is documented, but end-to-end Spark processing is not implemented. A
+backend API, frontend, and Airflow orchestration are also not implemented.
 
 See the [ingestion architecture](ingestion/architecture.md) for provider
 responsibilities and topic flow, and [market-data limitations](ingestion/data-limitations.md)
@@ -84,7 +84,8 @@ while existing groups resume from their committed offsets.
 The intended pipeline is to ingest market events, preserve and publish them
 through Kafka, process streaming or historical batches, and persist derived
 analytical datasets for querying. The local streaming architecture and its
-event contracts are documented, but the Spark streaming jobs and downstream
+event contracts are documented, and Kafka source/sink helpers are available,
+but data-quality processing, aggregation, orchestration, and downstream
 storage are not implemented. Raw source data should be retained where
 practical so processing can be replayed and historical backfills can be
 reproduced.
