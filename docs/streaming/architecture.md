@@ -43,8 +43,10 @@ ordering is per partition, not global.
 1. Read Kafka key, value, topic, partition, offset, and Kafka record timestamp.
 2. Parse the value with the explicit schema for that input topic; do not infer
    schemas from records.
-3. Validate the canonical event type, schema version, required fields, and
-   event-specific data-quality rules.
+3. Validate the canonical event type, schema version, required fields,
+   timezone-aware timestamps, finite numeric values, and event-specific
+   sign/range rules. No arbitrary upper price or size bounds are imposed;
+   crossed quotes are rejected under the schema-v2 contract.
 4. Route parse and validation failures to `market.dlq`, retaining the original
    value and Kafka source coordinates.
 5. Deduplicate valid events using the event-type-specific keys below.
@@ -133,7 +135,8 @@ payloads, headers, or logs.
 ## Implementation status
 
 The repository includes explicit Kafka JSON source schemas, canonical topic
-readers, reusable Kafka serialization and checkpointed sink helpers, and
-idempotent output-topic initialization. Data-quality routing, deduplication,
-window aggregation, and a runnable end-to-end streaming application remain
-future work.
+readers, per-event Spark validation and valid/invalid stream separation,
+original-byte-preserving DLQ serialization to `market.dlq`, reusable Kafka
+serialization and checkpointed sink helpers, and idempotent output-topic
+initialization. Deduplication, window aggregation, and a runnable end-to-end
+streaming application remain future work.
