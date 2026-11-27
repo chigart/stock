@@ -5,7 +5,7 @@ KAFKA_COMPOSE := docker compose --env-file .env -f infrastructure/docker-compose
 .PHONY: help up down status logs logs-kafka logs-clickhouse logs-postgres reset validate \
 	kafka-topics-init kafka-topics-list kafka-topics-describe kafka-produce \
 	kafka-consume ingest-alpaca ingest-alpaca-test ingest-alpaca-dry-run \
-	test-unit test-integration test-ingestion lint
+	test-unit test-integration test-ingestion lint spark-setup
 
 help: ## Show available targets
 	@awk 'BEGIN {FS = ":.*##"} /^[a-zA-Z0-9_-]+:.*##/ {printf "  %-20s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -36,6 +36,14 @@ reset: ## Destructively remove infrastructure data after confirmation
 
 validate: ## Validate the Compose configuration
 	@docker compose --env-file .env -f infrastructure/docker-compose.yml config --quiet
+
+spark-setup: ## Install OpenJDK 17 and Spark dependencies (Ubuntu/Debian)
+	@sudo apt-get update
+	@sudo apt-get install -y openjdk-17-jdk
+	@sudo update-alternatives --set java /usr/lib/jvm/java-17-openjdk-$$(dpkg --print-architecture)/bin/java
+	@sudo update-alternatives --set javac /usr/lib/jvm/java-17-openjdk-$$(dpkg --print-architecture)/bin/javac
+	@python3 -m venv .venv
+	@.venv/bin/python -m pip install -e ".[spark]"
 
 kafka-topics-init: ## Create and verify the required Kafka topics
 	@python -m stock_market_platform topics init

@@ -57,6 +57,9 @@ never commit it or put real credentials in documentation.
 | `POSTGRES_DATABASE` | Application database |
 | `POSTGRES_USER`, `POSTGRES_PASSWORD` | Bootstrap superuser used during initialization |
 | `POSTGRES_APP_USER`, `POSTGRES_APP_PASSWORD` | Non-superuser application/test account |
+| `SPARK_MASTER`, `SPARK_APP_NAME`, `SPARK_CHECKPOINT_DIR` | Local Spark execution, application name, and default checkpoint directory |
+| `SPARK_DRIVER_MEMORY`, `SPARK_SHUFFLE_PARTITIONS`, `SPARK_LOG_LEVEL` | Spark driver heap, SQL parallelism, and logging |
+| `STREAMING_WATERMARK_DELAY`, `STREAMING_WINDOW_DURATION`, `STREAMING_TRIGGER_INTERVAL` | Structured Streaming event-time and trigger defaults |
 
 Bootstrap credentials are distinct from application credentials. Applications
 and tests should use the `*_APP_USER` and `*_APP_PASSWORD` settings, not the
@@ -167,6 +170,23 @@ configuration error. Unreachable services are skipped as unavailable;
 connection, authentication, and functional failures are reported separately.
 Test topics and tables use unique names, and test data is removed after each
 test.
+
+## Local Spark setup
+
+Spark runs as a local host process; it is not part of Docker Compose. Install
+the optional dependency with `python -m pip install -e ".[spark]"` and use
+Java 17, 21, or 25. The default `SPARK_MASTER=local[2]` limits local worker
+threads, the 4 GiB driver heap is appropriate for the 16 GiB development
+machine, and four shuffle partitions avoid Spark's much larger default for
+small local workloads. Adjust these settings in `.env` if required.
+
+`SPARK_CHECKPOINT_DIR` defaults to `./data/checkpoints`. It is a local path
+intended for streaming query checkpoints; assign a separate subdirectory to
+each query when streaming jobs are added. The watermark, window, and trigger
+settings are validated positive Spark durations. The Kafka connector is
+resolved as the Spark 4.3.0 / Scala 2.13 Maven package when a Spark session is
+created, so the first start requires access to Maven Central. Spark pipeline
+jobs are not implemented yet.
 
 ## ClickHouse
 

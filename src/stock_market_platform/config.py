@@ -1,11 +1,29 @@
 import os
+import re
 from collections.abc import Mapping
 from pathlib import Path
+from typing import Literal
 
 from dotenv import dotenv_values
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
+_SPARK_DURATION_PATTERN = re.compile(
+    r"^[1-9]\d* (?:microseconds?|milliseconds?|seconds?|minutes?|hours?|days?)$",
+    re.IGNORECASE,
+)
+_SPARK_MEMORY_PATTERN = re.compile(r"^[1-9]\d*[kmg]$", re.IGNORECASE)
+_SPARK_LOCAL_MASTER_PATTERN = re.compile(r"^local(?:\[(?:\*|\d+(?:,\d+)?)\])?$")
+
+
+def _load_environment(environment: Mapping[str, str] | None) -> dict[str, str]:
+    values = {
+        key: value
+        for key, value in dotenv_values(PROJECT_ROOT / ".env").items()
+        if value is not None
+    }
+    values.update(os.environ if environment is None else environment)
+    return values
 
 
 class KafkaSettings(BaseModel):
@@ -45,15 +63,57 @@ class KafkaSettings(BaseModel):
         }
 
 
+class SparkSettings(BaseModel):
+    model_config = ConfigDict(frozen=True, str_strip_whitespace=True)
+
+    master: str = Field(default="local[2]", min_length=1)
+    app_name: str = Field(default="market-stream-processing", min_length=1)
+    kafka_bootstrap_servers: str = Field(default="localhost:9092", min_length=1)
+    checkpoint_dir: Path = Path("./data/checkpoints")
+    driver_memory: str = "4g"
+    shuffle_partitions: int = Field(default=4, ge=1)
+    log_level: Literal[
+        "ALL", "DEBUG", "ERROR", "FATAL", "INFO", "OFF", "TRACE", "WARN"
+    ] = "WARN"
+    watermark_delay: str = "2 minutes"
+    window_duration: str = "1 minute"
+    trigger_interval: str = "10 seconds"
+
+    @field_validator("master")
+    @classmethod
+    def validate_local_master(cls, value: str) -> str:
+        if not _SPARK_LOCAL_MASTER_PATTERN.fullmatch(value):
+            raise ValueError("Spark master must use local mode, such as 'local[2]'")
+        return value
+
+    @field_validator("checkpoint_dir", mode="before")
+    @classmethod
+    def validate_checkpoint_dir(cls, value: object) -> object:
+        if isinstance(value, str) and not value.strip():
+            raise ValueError("checkpoint directory must not be empty")
+        return value
+
+    @field_validator("driver_memory")
+    @classmethod
+    def validate_driver_memory(cls, value: str) -> str:
+        if not _SPARK_MEMORY_PATTERN.fullmatch(value):
+            raise ValueError("driver memory must be a positive size such as '4g'")
+        return value
+
+    @field_validator("watermark_delay", "window_duration", "trigger_interval")
+    @classmethod
+    def validate_duration(cls, value: str) -> str:
+        if not _SPARK_DURATION_PATTERN.fullmatch(value):
+            raise ValueError(
+                "duration must be a positive integer and unit, such as '2 minutes'"
+            )
+        return value
+
+
 def load_settings(
     environment: Mapping[str, str] | None = None,
 ) -> KafkaSettings:
-    dotenv_environment = {
-        key: value
-        for key, value in dotenv_values(PROJECT_ROOT / ".env").items()
-        if value is not None
-    }
-    dotenv_environment.update(os.environ if environment is None else environment)
+    dotenv_environment = _load_environment(environment)
 
     return KafkaSettings(
         bootstrap_servers=dotenv_environment.get(
@@ -63,4 +123,26 @@ def load_settings(
         group_id=dotenv_environment.get(
             "KAFKA_CONSUMER_GROUP_ID", "stock-market-platform"
         ),
+    )
+
+
+def load_spark_settings(
+    environment: Mapping[str, str] | None = None,
+) -> SparkSettings:
+    values = _load_environment(environment)
+    return SparkSettings.model_validate(
+        {
+            "master": values.get("SPARK_MASTER", "local[2]"),
+            "app_name": values.get("SPARK_APP_NAME", "market-stream-processing"),
+            "kafka_bootstrap_servers": values.get(
+                "KAFKA_BOOTSTRAP_SERVERS", "localhost:9092"
+            ),
+            "checkpoint_dir": values.get("SPARK_CHECKPOINT_DIR", "./data/checkpoints"),
+            "driver_memory": values.get("SPARK_DRIVER_MEMORY", "4g"),
+            "shuffle_partitions": values.get("SPARK_SHUFFLE_PARTITIONS", "4"),
+            "log_level": values.get("SPARK_LOG_LEVEL", "WARN"),
+            "watermark_delay": values.get("STREAMING_WATERMARK_DELAY", "2 minutes"),
+            "window_duration": values.get("STREAMING_WINDOW_DURATION", "1 minute"),
+            "trigger_interval": values.get("STREAMING_TRIGGER_INTERVAL", "10 seconds"),
+        }
     )

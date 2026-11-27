@@ -23,6 +23,9 @@ dev = [
     "pytest==9.2.0",
     "ruff==0.17.6",
 ]
+spark = [
+    "pyspark==4.3.0",
+]
 
 [tool.setuptools.packages.find]
 where = ["src"]

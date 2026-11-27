@@ -12,6 +12,7 @@ backend APIs, and frontend services are future work.
 - Docker Engine with the Docker Compose v2 plugin.
 - GNU Make.
 - Python 3.11 or newer and pip.
+- Java 17, 21, or 25 when running the optional Spark setup.
 
 The Compose services have a combined configured memory ceiling of 3 GiB.
 
@@ -90,6 +91,51 @@ start Kafka with `make up`, then run:
 ```bash
 python -m stock_market_platform
 ```
+
+### Local Spark setup
+
+Spark is an optional dependency and runs in local mode in the Python process.
+Spark 4.3 requires Java 17, 21, or 25; Java 11 is not supported. Install a
+supported JDK before creating a Spark session.
+
+On Ubuntu or Debian, run this from the repository root to install OpenJDK 17,
+select it as the system Java, create `.venv` if needed, and install PySpark in
+that environment:
+
+```bash
+make spark-setup
+```
+
+This target uses `apt` and requires `sudo`. Verify the selected Java:
+
+```bash
+java --version
+```
+
+On other Linux distributions, install Java 17, 21, or 25 with the system
+package manager, then install the Python extra in the active virtual
+environment:
+
+```bash
+python -m pip install -e ".[spark]"
+cp .env.example .env
+```
+
+Set Spark and streaming defaults in `.env` if needed. The defaults use
+`local[2]`, a 4 GiB driver heap, and four shuffle partitions to keep local
+resource use bounded. Spark 4.3 supports Java 17, 21, or 25. The first Spark
+session start downloads the pinned Spark 4.3 / Scala 2.13 Kafka connector from
+Maven Central.
+
+Create a local Spark session to verify the setup:
+
+```bash
+python -c 'from stock_market_platform.spark.session import create_spark_session; spark = create_spark_session(); print(spark.version); spark.stop()'
+```
+
+See the [local infrastructure guide](docs/infrastructure.md#local-spark-setup)
+for configuration settings and resource details. This setup does not yet
+implement a streaming job.
 
 Initialize the required Kafka topics after Kafka is running:
 
