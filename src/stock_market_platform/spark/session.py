@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from stock_market_platform.config import SparkSettings, load_spark_settings
+from stock_market_platform.spark.metrics import register_event_time_metrics
 
 if TYPE_CHECKING:
     from pyspark.sql import SparkSession
@@ -30,4 +31,5 @@ def create_spark_session(settings: SparkSettings | None = None) -> SparkSession:
         .getOrCreate()
     )
     session.sparkContext.setLogLevel(spark_settings.log_level)
+    register_event_time_metrics(session)
     return session

@@ -64,10 +64,14 @@ compatible. Output payload and header definitions are in
 
 Canonical `event_time` is timezone-aware and normalized to UTC. It represents
 the provider event time for trades and quotes. For bars it is the end of the
-bar interval, equal to `window_end`; it is not the bar's start time.
-`received_at` is the application's receipt time when available, while the
-Kafka record timestamp is broker/client metadata. These timestamps are not
-interchangeable.
+bar interval, equal to `window_end`; it is not the bar's start time. This is
+**event time**, the time the market event occurred.
+
+`received_at`, when present, is **ingestion time**: when the application
+received the provider message. The Kafka record timestamp is broker/client
+metadata and is not substituted for either timestamp. **Processing time** is
+when Spark handles a record in a micro-batch; output `processed_at` metadata
+uses this time. These timestamps are not interchangeable.
 
 Spark parses event timestamps as UTC and uses `event_time` for watermarking,
 deduplication state, and aggregation. Trade aggregates use tumbling one-minute
@@ -76,14 +80,21 @@ watermark delay, a one-minute window, and a ten-second processing trigger.
 Window boundaries are UTC epoch-aligned; the aggregate's `window_start` is
 inclusive and `window_end` is exclusive.
 
-Events within the watermark delay can contribute when they arrive out of
-order. Once Spark's watermark has advanced past an event's time, that event
-may be excluded from a stateful result and its deduplication state may have
-expired. Such events are not retroactively added to a finalized aggregate.
-The source topics retain records for seven days, allowing an operator to
-replay data for recovery or backfill; replaying does not itself correct an
-already published result. Monitor streaming query progress and late-record
-metrics so watermark effects are visible.
+Events arriving out of order within the watermark delay can contribute to
+stateful processing. Spark advances the watermark from observed event-time
+progress; it is not a wall-clock deadline or a guarantee that every event
+within exactly the configured delay will be processed. Once the watermark has
+advanced past an event's time, Spark may drop it and expire associated
+deduplication or aggregation state. Dropped records are not sent to the
+malformed-data DLQ and are not retroactively added to finalized aggregates.
+
+The Spark session registers a query-progress listener that logs each batch's
+watermark and `late_rows_dropped` count, summed from the state operators'
+`numRowsDroppedByWatermark` metrics. These are per-batch counts; retries can
+report a batch again. The source topics retain records for seven days, allowing
+an operator to replay data for recovery or backfill; replaying does not itself
+correct an already published result. Spark does not guarantee processing of
+arbitrarily late events.
 
 ## Deduplication
 
@@ -146,8 +157,8 @@ payloads, headers, or logs.
 
 The repository includes explicit Kafka JSON source schemas, canonical topic
 readers, per-event Spark validation and valid/invalid stream separation,
-original-byte-preserving DLQ serialization to `market.dlq`, watermark-bounded
-deduplication for trades, quotes, and bars, reusable Kafka serialization and
-checkpointed sink helpers, and idempotent output-topic initialization. Window
-aggregation and a runnable end-to-end streaming application remain future
-work.
+original-byte-preserving DLQ serialization to `market.dlq`, configurable
+watermark-bounded deduplication for trades, quotes, and bars, per-batch
+watermark and late-row metrics, reusable Kafka serialization and checkpointed
+sink helpers, and idempotent output-topic initialization. Window aggregation
+and a runnable end-to-end streaming application remain future work.

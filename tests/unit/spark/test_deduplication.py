@@ -10,10 +10,12 @@ import pytest
 pytest.importorskip("pyspark")
 
 from pyspark.sql import SparkSession
+from pyspark.sql.streaming.listener import StreamingQueryProgress
 from pyspark.sql.types import StringType, StructField, StructType
 
 from stock_market_platform.config import SparkSettings
 from stock_market_platform.spark.deduplication import deduplicate_market_events
+from stock_market_platform.spark.metrics import dropped_late_rows
 from stock_market_platform.spark.schemas import MarketEventType, market_event_schema
 
 
@@ -206,6 +208,54 @@ def test_trade_duplicates_within_watermark_are_removed_even_out_of_order(
         .collect()
     }
     assert trade_ids == {"provider-trade-1", "provider-trade-2"}
+
+
+def test_trade_arriving_beyond_watermark_is_dropped_and_counted(
+    spark: SparkSession,
+    tmp_path: Path,
+) -> None:
+    input_dir = tmp_path / "input"
+    input_dir.mkdir()
+    schema = StructType([StructField("event", market_event_schema("trade"), True)])
+    events = spark.readStream.schema(schema).json(str(input_dir))
+    deduplicated = deduplicate_market_events(
+        events, "trade", SparkSettings(watermark_delay="2 minutes")
+    )
+    query = (
+        deduplicated.writeStream.format("memory")
+        .queryName("late_trade_deduplication_test")
+        .outputMode("append")
+        .option("checkpointLocation", str(tmp_path / "checkpoint"))
+        .start()
+    )
+    try:
+        batches = [
+            [_trade("trade-current", "2026-01-02T15:30:00Z")],
+            [_trade("trade-advance-watermark", "2026-01-02T15:35:00Z")],
+            [_trade("trade-too-late", "2026-01-02T15:30:30Z")],
+        ]
+        progress = []
+        for index, batch in enumerate(batches):
+            with (input_dir / f"batch-{index}.json").open("w") as stream:
+                stream.write(
+                    "".join(json.dumps({"event": event}) + "\n" for event in batch)
+                )
+            query.processAllAvailable()
+            progress.extend(query.recentProgress)
+    finally:
+        query.stop()
+
+    trade_ids = {
+        row.trade_id
+        for row in spark.table("late_trade_deduplication_test")
+        .select("event.trade_id")
+        .collect()
+    }
+    late_row_count = sum(
+        dropped_late_rows(StreamingQueryProgress.fromJson(batch)) for batch in progress
+    )
+    assert trade_ids == {"trade-current", "trade-advance-watermark"}
+    assert late_row_count == 1
 
 
 def test_quote_fingerprint_serializes_conditions_in_order(

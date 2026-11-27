@@ -183,10 +183,11 @@ small local workloads. Adjust these settings in `.env` if required.
 `SPARK_CHECKPOINT_DIR` defaults to `./data/checkpoints`. It is a local path
 intended for streaming query checkpoints; assign a separate subdirectory to
 each query when streaming jobs are added. The watermark, window, and trigger
-settings are validated positive Spark durations. The Kafka connector is
+settings are validated positive Spark durations. Event-time metrics log the
+watermark and per-batch rows Spark drops behind it. The Kafka connector is
 resolved as the Spark 4.3.0 / Scala 2.13 Maven package when a Spark session is
-created, so the first start requires access to Maven Central. Spark pipeline
-jobs are not implemented yet.
+created, so the first start requires access to Maven Central. The runnable
+streaming application and windowed aggregations are not implemented yet.
 
 ## ClickHouse
 

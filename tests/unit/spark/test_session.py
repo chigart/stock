@@ -18,8 +18,16 @@ def test_create_spark_session_applies_local_spark_configuration(
         def setLogLevel(self, level: str) -> None:
             self.log_level = level
 
+    class FakeStreams:
+        listener: object | None = None
+
+        def addListener(self, listener: object) -> None:
+            self.listener = listener
+
     class FakeSession:
-        sparkContext = FakeContext()
+        def __init__(self) -> None:
+            self.sparkContext = FakeContext()
+            self.streams = FakeStreams()
 
     class FakeBuilder:
         def __init__(self) -> None:
@@ -79,3 +87,4 @@ def test_create_spark_session_applies_local_spark_configuration(
         "spark.jars.packages": KAFKA_CONNECTOR_PACKAGE,
     }
     assert session.sparkContext.log_level == "INFO"
+    assert session.streams.listener is not None
