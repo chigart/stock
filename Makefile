@@ -5,7 +5,8 @@ KAFKA_COMPOSE := docker compose --env-file .env -f infrastructure/docker-compose
 .PHONY: help up down status logs logs-kafka logs-clickhouse logs-postgres reset validate \
 	kafka-topics-init kafka-topics-list kafka-topics-describe kafka-produce \
 	kafka-consume ingest-alpaca ingest-alpaca-test ingest-alpaca-dry-run \
-	test-unit test-integration test-ingestion lint spark-setup
+	test-unit test-integration test-ingestion test-spark test-spark-integration \
+	lint spark-setup
 
 help: ## Show available targets
 	@awk 'BEGIN {FS = ":.*##"} /^[a-zA-Z0-9_-]+:.*##/ {printf "  %-20s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -79,6 +80,12 @@ test-ingestion: ## Run ingestion unit tests and the Kafka-backed pipeline test
 	@python -m pytest tests/unit/providers tests/unit/test_ingestion_pipeline.py \
 		tests/unit/test_ingestion_application.py tests/unit/test_kafka_producer.py \
 		tests/integration/kafka/test_alpaca_ingestion.py -v
+
+test-spark: ## Run local Spark streaming unit tests
+	@python -m pytest tests/unit/spark -v
+
+test-spark-integration: ## Run the Kafka + Spark end-to-end integration test
+	@python -m pytest tests/integration/kafka/test_spark_streaming.py -v
 
 lint: ## Run Ruff lint checks
 	@ruff check .

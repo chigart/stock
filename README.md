@@ -293,6 +293,26 @@ database tables, then clean up their test data. See
 [the integration test setup](docs/infrastructure.md#integration-tests) for
 details.
 
+## Spark streaming tests
+
+Install the optional Spark dependency and use Java 17 or newer before running
+the local Spark tests:
+
+```bash
+python -m pip install -e ".[spark]"
+make test-spark
+```
+
+The end-to-end test uses the local Kafka service, creates temporary topics,
+and does not require Alpaca credentials:
+
+```bash
+make up
+make test-spark-integration
+```
+
+`make test-integration` also includes the Kafka + Spark test.
+
 For the full set of Kafka topic, producer, consumer-group, and offset commands,
 see the [local Kafka workflow](docs/kafka/local-workflow.md). The Kafka
 architecture is described in [its architecture guide](docs/kafka/architecture.md).

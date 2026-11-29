@@ -25,7 +25,7 @@ class _Query:
         assert timeout == application._SHUTDOWN_TIMEOUT_SECONDS
         return not self.isActive
 
-    def exception(self) -> None:
+    def exception(self) -> RuntimeError | None:
         return None
 
 
@@ -140,6 +140,31 @@ def test_health_report_includes_query_progress_errors_and_kafka_status(
         "status": "failed",
         "last_successful_batch": None,
     }
+
+
+def test_query_failure_is_reported_as_a_kafka_publish_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class FailedQuery(_Query):
+        def exception(self) -> RuntimeError:
+            return RuntimeError("Kafka sink unavailable")
+
+    monkeypatch.setattr(application, "get_broker_metadata", lambda _settings: None)
+    runner = application.SparkStreamingApplication(
+        cast(Any, _Spark()), SparkSettings()
+    )
+    query = FailedQuery()
+    query.isActive = False
+    runner._queries["processed-trades"] = cast(Any, query)
+
+    runner._monitor_queries()
+
+    report = runner.health_report()
+    assert report["query_errors"] == {
+        "processed-trades": "Kafka sink unavailable"
+    }
+    assert report["kafka_publish_errors"] == 1
+    assert report["processing_errors"] == 0
 
 
 def test_run_stops_spark_and_queries_and_restores_signal_handlers(
