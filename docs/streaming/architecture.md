@@ -170,5 +170,9 @@ original-byte-preserving DLQ serialization to `market.dlq`, configurable
 watermark-bounded deduplication for trades, quotes, and bars, per-batch
 watermark and late-row metrics, watermark-bounded one-minute trade aggregation,
 reusable Kafka serialization and checkpointed sink helpers, and idempotent
-output-topic initialization. A runnable end-to-end streaming application
-remains future work.
+topic initialization. Run `python -m stock_market_platform stream` to start
+the application. Processed trades, quotes, bars, trade aggregations, and each
+input stream's dead letters run as independent named queries with separate
+checkpoints. Startup and runtime failures are reported per query; active
+unrelated queries continue until shutdown. SIGINT and SIGTERM stop active
+queries and the Spark session gracefully.

@@ -134,18 +134,21 @@ python -c 'from stock_market_platform.spark.session import create_spark_session;
 ```
 
 See the [local infrastructure guide](docs/infrastructure.md#local-spark-setup)
-for configuration settings and resource details. This setup does not yet
-implement a streaming job.
+for configuration settings and resource details.
 
-Initialize the required Kafka topics after Kafka is running:
+After Kafka is running, start the streaming application:
 
 ```bash
-make kafka-topics-init
+python -m stock_market_platform stream
 ```
 
-The command is safe to repeat: it creates missing topics, preserves existing
-topics, including the raw Alpaca topic, and reports any configuration mismatch
-without changing their partition counts or deleting data.
+The command initializes and verifies the required Kafka topics before starting
+the independent Spark queries for processed trades, quotes, bars, trade
+aggregations, and dead-letter events. Each query has its own checkpoint below
+`SPARK_CHECKPOINT_DIR/kafka`. Send SIGINT or SIGTERM to stop the queries
+gracefully. Topic initialization is safe to repeat: existing topics are
+preserved and configuration mismatches are reported without changing partition
+counts or deleting data.
 
 ### Alpaca ingestion workflow
 

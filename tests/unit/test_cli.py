@@ -51,6 +51,31 @@ def test_main_initializes_topics(
     )
 
 
+def test_stream_command_initializes_topics_and_runs_spark(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured: dict[str, object] = {}
+    settings = object()
+    admin = object()
+
+    def initialize(value: object) -> tuple[tuple[str, bool], ...]:
+        captured["admin"] = value
+        return ()
+
+    def run(value: object) -> int:
+        captured["settings"] = value
+        return 0
+
+    monkeypatch.setattr(cli, "load_settings", lambda: "kafka-settings")
+    monkeypatch.setattr(cli, "KafkaAdmin", lambda value: admin)
+    monkeypatch.setattr(cli, "initialize_topics", initialize)
+    monkeypatch.setattr(cli, "load_spark_settings", lambda: settings)
+    monkeypatch.setattr(cli, "run_streaming_application", run)
+
+    assert cli.main(["stream"]) == 0
+    assert captured == {"admin": admin, "settings": settings}
+
+
 def test_main_reports_topic_initialization_errors(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

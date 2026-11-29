@@ -50,6 +50,7 @@ def read_market_topic(
     return parsed.select(
         F.col("key"),
         F.col("key").cast("string").alias("symbol_key"),
+        F.col("_parsed_event.symbol").alias("symbol"),
         F.col("value"),
         F.col("_parsed_event").alias("event"),
         F.col("_parsed_event._corrupt_record").alias("parse_error"),

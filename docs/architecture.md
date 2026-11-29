@@ -55,9 +55,12 @@ Reconnection does not recover events missed while disconnected. The CLI
 supports Alpaca symbols, channel selection, provider-only dry runs, and the
 documented FAKEPACA test stream. Local Spark configuration is available, and
 Kafka streaming source and sink helpers, per-event Spark validation and
-dead-letter routing, watermark-bounded trade deduplication, and one-minute
-trade aggregation are implemented. The end-to-end streaming application, a
-backend API, a frontend, and Airflow orchestration are not implemented.
+dead-letter routing, watermark-bounded trade deduplication, one-minute trade
+aggregation, and the signal-aware streaming application are implemented. The
+application runs independent named queries with separate checkpoints for
+processed trades, quotes, bars, trade aggregates, and each input's dead letters.
+A failed query is reported without stopping unrelated queries. A backend API,
+a frontend, and Airflow orchestration are not implemented.
 
 See the [ingestion architecture](ingestion/architecture.md) for provider
 responsibilities and topic flow, and [market-data limitations](ingestion/data-limitations.md)

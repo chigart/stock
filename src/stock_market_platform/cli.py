@@ -12,7 +12,7 @@ from types import FrameType
 from confluent_kafka import KafkaException
 from pydantic import ValidationError
 
-from stock_market_platform.config import load_settings
+from stock_market_platform.config import load_settings, load_spark_settings
 from stock_market_platform.events import MarketEvent
 from stock_market_platform.ingestion.application import AlpacaIngestionApplication
 from stock_market_platform.kafka.admin import KafkaAdmin, get_broker_metadata
@@ -36,6 +36,7 @@ from stock_market_platform.providers.alpaca.mapper import AlpacaProviderMessage
 from stock_market_platform.providers.alpaca.normalizer import (
     normalize_alpaca_message,
 )
+from stock_market_platform.spark.application import run_streaming_application
 from stock_market_platform.synthetic import (
     DEFAULT_INSTRUMENTS,
     SyntheticInstrument,
@@ -322,11 +323,36 @@ def _ingest_alpaca(args: argparse.Namespace) -> int:
     return 0
 
 
+def _stream() -> int:
+    logging.basicConfig(level=logging.INFO)
+    try:
+        initialized = initialize_topics(KafkaAdmin(load_settings()))
+        for name, created in initialized:
+            status = "Created" if created else "Verified existing"
+            logger.info("%s Kafka topic %s", status, name)
+        return run_streaming_application(load_spark_settings())
+    except (
+        ImportError,
+        KafkaException,
+        OSError,
+        RuntimeError,
+        TimeoutError,
+        TopicConfigurationError,
+        ValidationError,
+        ValueError,
+    ) as exc:
+        print(f"Spark streaming application failed: {exc}", file=sys.stderr)
+        return 1
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Stock market platform utilities.")
     commands = parser.add_subparsers(dest="command")
     commands.add_parser(
         "check-kafka", help="check the configured Kafka broker connection"
+    )
+    commands.add_parser(
+        "stream", help="run Spark Structured Streaming market-data processing"
     )
     topics_parser = commands.add_parser("topics", help="manage Kafka topics")
     topics_commands = topics_parser.add_subparsers(dest="topics_command", required=True)
@@ -392,6 +418,8 @@ def main(argv: list[str] | None = None) -> int:
         return _consume(args)
     if args.command == "ingest":
         return _ingest_alpaca(args)
+    if args.command == "stream":
+        return _stream()
 
     try:
         settings = load_settings()

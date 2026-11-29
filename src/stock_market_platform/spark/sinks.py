@@ -105,6 +105,7 @@ def write_kafka_stream(
 
     return (
         records.writeStream.format("kafka")
+        .queryName(query_name)
         .option("kafka.bootstrap.servers", settings.kafka_bootstrap_servers)
         .option("topic", topic)
         .option("checkpointLocation", kafka_checkpoint_location(settings, query_name))

@@ -166,6 +166,10 @@ class _WriteStream:
         self.format_name = format_name
         return self
 
+    def queryName(self, name: str) -> "_WriteStream":
+        self.query_name = name
+        return self
+
     def option(self, name: str, value: str) -> "_WriteStream":
         self.options[name] = value
         return self
@@ -222,6 +226,8 @@ def test_read_market_topic_uses_offsets_and_retains_malformed_records(
         "mode": "PERMISSIVE",
         "columnNameOfCorruptRecord": "_corrupt_record",
     }
+    selected_columns = {column.alias_name: column for column in frame.selected}
+    assert selected_columns["symbol"].value == "_parsed_event.symbol"
     assert {"key", "value", "topic", "partition", "offset", "timestamp"} <= set(
         functions.columns
     )
@@ -263,6 +269,7 @@ def test_kafka_sink_serializes_event_and_uses_dedicated_checkpoint(monkeypatch) 
     )
 
     assert query is events.writeStream
+    assert events.writeStream.query_name == "processed-trades"
     assert events.writeStream.options == {
         "kafka.bootstrap.servers": "localhost:9092",
         "topic": "market.processed.trades",
