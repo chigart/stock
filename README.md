@@ -3,8 +3,11 @@
 A local financial market data platform and trading simulator. The repository
 provides a Docker Compose infrastructure foundation with Kafka, ClickHouse,
 and PostgreSQL, plus a Python CLI for synthetic event production, Kafka
-consumption, and Alpaca market-data ingestion. Spark/Airflow processing,
-backend APIs, and frontend services are future work.
+consumption, Alpaca market-data ingestion, and local Spark Structured
+Streaming. Airflow orchestration, backend APIs, and frontend services are
+future work. See the [stream-processing guides](docs/stream-processing/architecture.md)
+for pipeline behavior, event contracts, data quality, event time, and
+operations.
 
 ## Prerequisites
 
@@ -133,8 +136,9 @@ Create a local Spark session to verify the setup:
 python -c 'from stock_market_platform.spark.session import create_spark_session; spark = create_spark_session(); print(spark.version); spark.stop()'
 ```
 
-See the [local infrastructure guide](docs/infrastructure.md#local-spark-setup)
-for configuration settings and resource details.
+See the [stream-processing operations guide](docs/stream-processing/operations.md)
+for configuration, resource settings, checkpoint recovery, tests, and
+troubleshooting.
 
 After Kafka is running, start the streaming application:
 
@@ -153,7 +157,7 @@ counts or deleting data. Structured logs include per-batch throughput, invalid,
 duplicate, and late-record counts, batch duration, and processing latency.
 Startup and shutdown health reports include query status, last successful
 batches, errors, and a point-in-time Kafka connectivity check. See the
-[checkpoint operations guidance](docs/streaming/architecture.md#checkpoint-operations)
+[checkpoint operations guidance](docs/stream-processing/operations.md#checkpoints-and-recovery)
 before resetting local streaming state.
 
 Check or gracefully stop the locally started streaming process with:
@@ -309,8 +313,8 @@ details.
 
 ## Spark streaming tests
 
-Install the optional Spark dependency and use Java 17 or newer before running
-the local Spark tests:
+Install the optional Spark dependency and use Java 17, 21, or 25 before
+running the local Spark tests:
 
 ```bash
 python -m pip install -e ".[spark]"
@@ -366,6 +370,11 @@ interactive confirmation, the reset is cancelled and data is left untouched.
   `KAFKA_BOOTSTRAP_SERVERS` aligned with `KAFKA_HOST_PORT`.
 - **A service does not become healthy:** inspect `make status` and the
   service-specific logs (for example `make logs-postgres`) before retrying.
+- **Spark cannot start:** verify `java --version` is Java 17, 21, or 25, and
+  that `SPARK_DRIVER_MEMORY` is appropriate for available host memory.
+- **Spark cannot reach Kafka:** verify Kafka is healthy and
+  `KAFKA_BOOTSTRAP_SERVERS` uses the host listener; inspect the streaming
+  process logs for query-specific errors.
 - **Authentication fails after changing credentials:** initialization scripts
   run automatically only when a service initializes an empty data volume.
   Follow the safe reinitialization instructions in the

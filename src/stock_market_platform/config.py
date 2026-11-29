@@ -78,7 +78,6 @@ class SparkSettings(BaseModel):
     ] = "WARN"
     kafka_starting_offsets: str = "earliest"
     watermark_delay: str = "2 minutes"
-    window_duration: str = "1 minute"
     trigger_interval: str = "10 seconds"
 
     @field_validator("master")
@@ -141,7 +140,7 @@ class SparkSettings(BaseModel):
                     )
         return value
 
-    @field_validator("watermark_delay", "window_duration", "trigger_interval")
+    @field_validator("watermark_delay", "trigger_interval")
     @classmethod
     def validate_duration(cls, value: str) -> str:
         if not _SPARK_DURATION_PATTERN.fullmatch(value):
@@ -186,7 +185,6 @@ def load_spark_settings(
                 "SPARK_KAFKA_STARTING_OFFSETS", "earliest"
             ),
             "watermark_delay": values.get("STREAMING_WATERMARK_DELAY", "2 minutes"),
-            "window_duration": values.get("STREAMING_WINDOW_DURATION", "1 minute"),
             "trigger_interval": values.get("STREAMING_TRIGGER_INTERVAL", "10 seconds"),
         }
     )

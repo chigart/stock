@@ -64,12 +64,37 @@ status, data quality, Kafka reachability, and processing failures. A failed
 query is reported without stopping unrelated queries. A backend API, a
 frontend, and Airflow orchestration are not implemented.
 
+The current streaming path is:
+
+```text
+Alpaca / synthetic events
+          │
+          ▼
+ Python ingestion
+          │
+          ▼
+Kafka canonical market topics
+          │
+          ▼
+Spark Structured Streaming
+ ├── validation, deduplication, event time
+ ├── Kafka processed-event topics
+ ├── Kafka dead-letter topic
+ └── Kafka one-minute trade analytics
+```
+
+Trade analytics are computed from the validated, deduplicated canonical trade
+stream, independently of the processed-event output topic. ClickHouse
+integration remains a future milestone.
+
 See the [ingestion architecture](ingestion/architecture.md) for provider
 responsibilities and topic flow, and [market-data limitations](ingestion/data-limitations.md)
 for feed coverage, delivery gaps, and data-use constraints. See the
-[streaming architecture](streaming/architecture.md) and
-[streaming event contracts](streaming/event-contracts.md) for the planned
-Spark processing flow and output schemas.
+[stream-processing architecture](stream-processing/architecture.md),
+[schemas](stream-processing/schemas.md), [data-quality rules](stream-processing/data-quality.md),
+[event-time behavior](stream-processing/event-time.md), and
+[operations guide](stream-processing/operations.md) for Spark behavior and
+operating procedures.
 
 The market topics (`market.trades`, `market.quotes`, and `market.bars`) are
 created with three partitions, replication factor one, delete cleanup, and

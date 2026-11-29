@@ -22,7 +22,7 @@ _DECIMAL_SCALE = 10
 
 
 def aggregate_trades(trades: DataFrame) -> DataFrame:
-    """Aggregate watermarked, valid, deduplicated trade events into UTC windows."""
+    """Aggregate watermarked, valid, deduplicated trades into UTC one-minute windows."""
     from pyspark.sql import functions as F
     from pyspark.sql.types import DecimalType, StructType, TimestampType
 

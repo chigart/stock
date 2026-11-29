@@ -1,453 +1,248 @@
-# Milestone 4 — Stream Processing
+# Milestone 5 — Analytics Storage & Integration
 
 ## Objective
 
-Implement a local Spark Structured Streaming pipeline that consumes canonical market data from Kafka, validates and deduplicates events, handles event-time semantics, performs windowed aggregations, and publishes processed data back to Kafka.
+Integrate Spark Structured Streaming with ClickHouse to persist processed market data and analytical aggregations.
 
-The pipeline must be reproducible, fault-tolerant, testable, and runnable locally.
+Implement a reliable, locally runnable analytical storage layer with appropriate schemas, table engines, partitioning, indexing, batch inserts, recovery behavior, and SQL queries.
 
-## Scope
+ClickHouse is the analytical storage system. Kafka remains the streaming transport and replay layer.
 
-- Apache Spark Structured Streaming
-- Kafka source and sink
-- Data validation
-- Deduplication
-- Event-time processing
-- Watermarks and late events
-- Windowed aggregations
-- Checkpointing and recovery
-- Dead-letter handling
-- Local testing
-
-## Out of Scope
-
-- ClickHouse integration
-- Airflow
-- Historical batch processing
-- Historical data ingestion
-- Trading simulation
-- Frontend or API
-- Kubernetes
-- Cloud deployment
-- Object storage
-- Advanced machine learning
-
----
-
-# Phase 2 — Spark Setup
-
-### Task 2.1 — Add PySpark Dependencies
-
-Add the necessary Spark dependencies to the existing Python project.
-
-Requirements:
-
-- Use a compatible Spark and Python version.
-- Pin dependency versions appropriately.
-- Ensure the Kafka connector is compatible with the selected Spark version.
-- Document Java requirements.
-- Avoid unnecessary dependencies.
-
-Do not modify unrelated dependencies.
-
-### Task 2.2 — Configure Spark
-
-Implement centralized Spark configuration.
-
-Support:
-
-- Local execution mode.
-- Application name.
-- Kafka bootstrap servers.
-- Checkpoint directory.
-- Processing configuration.
-- Logging level.
-- Resource settings appropriate for a 16 GB RAM development machine.
-
-Spark must be runnable locally without Kubernetes or a separate cluster.
-
-### Task 2.3 — Add Environment Configuration
-
-Add relevant settings to the existing configuration system.
-
-Example configuration:
-
-```env
-SPARK_MASTER=local[*]
-SPARK_APP_NAME=market-stream-processing
-SPARK_CHECKPOINT_DIR=./data/checkpoints
-
-STREAMING_WATERMARK_DELAY=2 minutes
-STREAMING_WINDOW_DURATION=1 minute
-STREAMING_TRIGGER_INTERVAL=10 seconds
-```
-
-Requirements:
-
-- Reuse the existing configuration approach.
-- Provide defaults where appropriate.
-- Validate configuration.
-- Update `.env.example`.
-- Never commit credentials.
-
----
-
-# Phase 3 — Streaming Architecture
-
-### Task 3.1 — Define Streaming Pipeline Architecture
-
-Create a concise architecture document describing:
+## Architecture
 
 ```text
 Kafka
   │
-  ├── market.trades
-  ├── market.quotes
-  └── market.bars
+  ▼
+Spark Structured Streaming
+  │
+  ├── Processed Trades
+  ├── Processed Quotes
+  ├── Processed Bars
+  └── 1-Minute Trade Aggregations
           │
           ▼
-Spark Structured Streaming
+    ClickHouse Sink
           │
-          ├── Parsing
-          ├── Schema validation
-          ├── Data quality checks
-          ├── Deduplication
-          ├── Event-time processing
-          └── Windowed aggregation
-                  │
-                  ▼
-                Kafka
-                  │
-                  ├── market.processed.trades
-                  ├── market.processed.quotes
-                  ├── market.processed.bars
-                  ├── market.analytics.trade_1m
-                  └── market.dlq
+          ▼
+      ClickHouse
+          │
+          ├── market_trades
+          ├── market_quotes
+          ├── market_bars
+          └── trade_aggregates_1m
 ```
 
-Adjust topic names if necessary to remain consistent with the existing project conventions.
+## Scope
 
-Document:
-
-- Input topics
-- Output topics
-- Processing stages
-- Event-time semantics
-- Deduplication strategy
-- Watermark strategy
+- ClickHouse data modeling
+- Table creation and migrations
+- Spark-to-ClickHouse integration
+- Batch inserts
+- Retry handling
+- Duplicate handling
 - Checkpointing
-- Failure recovery
-- Delivery guarantees
+- Analytical SQL queries
+- Integration tests
+- Documentation
 
-### Task 3.2 — Define Output Event Schemas
+## Out of Scope
 
-Define schemas for:
-
-1. Processed trades
-2. Processed quotes
-3. Processed bars
-4. One-minute trade aggregations
-5. Dead-letter events
-
-Requirements:
-
-- Use explicit schemas.
-- Do not rely on schema inference.
-- Preserve original event fields where practical.
-- Include processing metadata where useful.
-- Preserve timestamps and timezone semantics.
-- Maintain compatibility with existing canonical event schemas.
-
-Document the schemas.
+- Airflow
+- Historical batch ingestion
+- Historical data backfills
+- Trading engine
+- Frontend
+- API
+- Prometheus/Grafana
+- Cloud deployment
+- Kubernetes
+- Object storage
 
 ---
 
-# Phase 4 — Kafka Integration
+# Phase 2 — ClickHouse Configuration
 
-### Task 4.1 — Create Output Topics
+### Task 2.1 — Add ClickHouse Client Dependency
 
-Implement idempotent initialization of the required output topics.
+Add a Python ClickHouse client dependency.
 
-Initial topics:
+Prefer:
 
 ```text
-market.processed.trades
-market.processed.quotes
-market.processed.bars
-market.analytics.trade_1m
-market.dlq
+clickhouse-connect
 ```
 
 Requirements:
 
-- Reuse existing Kafka topic-management code.
-- Do not recreate existing topics.
-- Do not modify existing input topics.
-- Use replication factor 1 for the local environment.
-- Use an appropriate partition count.
-- Configure retention.
-- Ensure initialization can safely run multiple times.
+- Pin a compatible version.
+- Reuse the existing dependency manager.
+- Avoid unnecessary dependencies.
+- Do not introduce a separate ClickHouse server or cluster.
 
-### Task 4.2 — Implement Kafka Streaming Sources
+### Task 2.2 — Implement ClickHouse Configuration
 
-Implement Spark Kafka sources for:
+Extend the existing configuration system.
 
-```text
-market.trades
-market.quotes
-market.bars
+Example:
+
+```env
+CLICKHOUSE_HOST=localhost
+CLICKHOUSE_PORT=8123
+CLICKHOUSE_DATABASE=market_data
+CLICKHOUSE_USER=default
+CLICKHOUSE_PASSWORD=
+CLICKHOUSE_BATCH_SIZE=10000
+CLICKHOUSE_BATCH_TIMEOUT=5
 ```
 
 Requirements:
 
-- Read from Kafka using Spark Structured Streaming.
-- Support configurable starting offsets.
-- Support resuming from checkpoints.
-- Preserve Kafka metadata where useful.
-- Parse message keys and values.
-- Handle malformed messages safely.
+- Reuse the existing configuration conventions.
+- Support environment variables.
+- Validate configuration.
+- Update `.env.example`.
+- Do not commit credentials.
 
-Use explicit JSON schemas.
+### Task 2.3 — Implement ClickHouse Client
 
-### Task 4.3 — Implement Kafka Streaming Sinks
-
-Implement reusable Kafka sink functionality.
+Implement a reusable ClickHouse client abstraction.
 
 Requirements:
 
-- Serialize output events consistently.
-- Preserve symbol as the Kafka message key.
-- Support writing to different output topics.
-- Handle Kafka write failures.
-- Integrate checkpointing.
-- Avoid duplicated sink implementations.
+- Connection initialization
+- Connection validation
+- Query execution
+- Batch insertion
+- Error handling
+- Logging
+- Graceful resource cleanup
 
-Document Kafka delivery guarantees and limitations.
+Do not create a new connection for every individual record.
+
+Keep the implementation compatible with local ClickHouse running in Docker and Spark running locally.
 
 ---
 
-# Phase 5 — Data Quality
+# Phase 3 — Database Schema
 
-### Task 5.1 — Implement Trade Validation
+### Task 3.1 — Create Database Initialization
 
-Validate trade events.
+Implement database initialization.
 
-Check:
+Database:
 
-- Symbol is present.
-- Event timestamp is valid.
-- Price is positive.
-- Trade size is valid.
-- Required fields exist.
-- Numeric values are within acceptable ranges.
-- Event schema is valid.
+```sql
+market_data
+```
 
-Separate valid and invalid records.
+Requirements:
 
-Do not silently discard invalid records.
+- Initialization must be idempotent.
+- Reuse existing database-management conventions.
+- Do not delete existing data.
+- Do not recreate databases unnecessarily.
 
-### Task 5.2 — Implement Quote Validation
+### Task 3.2 — Design Trades Table
 
-Validate quote events.
+Create an analytical table for processed trades.
 
-Check:
-
-- Symbol is present.
-- Timestamp is valid.
-- Bid and ask prices are valid.
-- Bid and ask sizes are valid.
-- Bid price does not exceed ask price, except where explicitly permitted by the event conditions or documented market behavior.
-- Required fields exist.
-
-Separate valid and invalid records.
-
-### Task 5.3 — Implement Bar Validation
-
-Validate bar events.
-
-Check:
-
-- Symbol is present.
-- Timestamp is valid.
-- OHLC values are valid.
-- High is greater than or equal to low.
-- Open and close are within the high/low range.
-- Volume is nonnegative.
-- Required fields exist.
-
-Separate valid and invalid records.
-
-### Task 5.4 — Implement Dead-Letter Processing
-
-Publish invalid events to:
+Suggested table:
 
 ```text
-market.dlq
+market_data.market_trades
+```
+
+Include relevant fields:
+
+- Event ID
+- Symbol
+- Event timestamp
+- Ingestion timestamp
+- Trade price
+- Trade size
+- Exchange
+- Trade conditions
+- Source/provider
+- Relevant metadata
+
+Requirements:
+
+- Use appropriate ClickHouse data types.
+- Use Decimal types for financial values.
+- Use UTC timestamps.
+- Choose an appropriate table engine.
+- Design partitioning and ordering keys for analytical queries.
+- Avoid unnecessary columns.
+- Document the schema.
+
+### Task 3.3 — Design Quotes Table
+
+Create:
+
+```text
+market_data.market_quotes
 ```
 
 Include:
 
-- Original payload
-- Source topic
-- Kafka partition and offset where available
-- Event type
-- Validation errors
-- Processing timestamp
-- Error category
+- Event ID
+- Symbol
+- Event timestamp
+- Ingestion timestamp
+- Bid price
+- Ask price
+- Bid size
+- Ask size
+- Bid exchange
+- Ask exchange
+- Relevant conditions
+- Source/provider
 
 Requirements:
 
-- Preserve enough information for debugging and replay.
-- Do not allow invalid records to terminate the streaming pipeline.
-- Avoid logging sensitive information.
+- Use appropriate data types.
+- Preserve financial precision.
+- Support time-series queries.
+- Design appropriate partitioning and ordering keys.
 
----
+### Task 3.4 — Design Bars Table
 
-# Phase 6 — Deduplication
-
-### Task 6.1 — Implement Trade Deduplication
-
-Deduplicate trade events using stable identifiers.
-
-Preferred key:
+Create:
 
 ```text
-symbol + provider_trade_id
+market_data.market_bars
 ```
 
-Requirements:
+Include:
 
-- Use Spark stateful streaming operations.
-- Use event-time watermarks.
-- Configure the deduplication retention period.
-- Handle events arriving out of order.
-- Document the limitations of state expiration.
-
-### Task 6.2 — Implement Quote Deduplication
-
-Determine an appropriate deduplication strategy for quote events.
-
-Use a stable event ID if available.
-
-If the provider does not supply a stable quote ID, implement a deterministic fingerprint based on relevant quote fields.
-
-Requirements:
-
-- Avoid incorrectly treating distinct quotes as duplicates.
-- Use event-time watermarks.
-- Keep deduplication state bounded.
-- Document the strategy.
-
-### Task 6.3 — Implement Bar Deduplication
-
-Deduplicate bars using a deterministic key such as:
-
-```text
-symbol + bar_timestamp + timeframe
-```
-
-Requirements:
-
-- Handle duplicate bar events.
-- Handle updated bars according to documented semantics.
-- Do not silently treat updated bars as independent new bars.
-- Document limitations.
-
----
-
-# Phase 7 — Event-Time Processing
-
-### Task 7.1 — Define Event-Time Semantics
-
-Review the event timestamps from Milestone 3.
-
-Document the difference between:
-
-- Event time
-- Ingestion time
-- Processing time
-
-Ensure Spark uses event time for windowed calculations.
-
-Do not use processing time as a substitute for market event time.
-
-### Task 7.2 — Implement Watermarks
-
-Implement configurable watermarks for stateful operations.
-
-Initial default:
-
-```text
-2 minutes
-```
-
-Requirements:
-
-- Watermarks must be configurable.
-- State must remain bounded.
-- Late-event behavior must be documented.
-- Different streams may use different watermark settings if necessary.
-
-### Task 7.3 — Handle Late Events
-
-Implement and document behavior for late events.
-
-Requirements:
-
-- Events arriving within the watermark should be processed normally.
-- Events arriving beyond the supported lateness window must not silently corrupt aggregations.
-- Track late-event counts.
-- Document Spark's watermark behavior and state expiration.
-- Add tests for out-of-order events and late arrivals.
-
-Do not claim that Spark guarantees processing of arbitrarily late events.
-
----
-
-# Phase 8 — Windowed Aggregations
-
-### Task 8.1 — Implement One-Minute Trade Aggregations
-
-Consume valid, deduplicated trade events.
-
-Group by:
-
-```text
-symbol
-1-minute event-time window
-```
-
-Calculate:
-
-- Trade count
-- Total volume
+- Symbol
+- Bar timestamp
+- Timeframe
+- Open
+- High
+- Low
+- Close
+- Volume
 - VWAP
-- Minimum trade price
-- Maximum trade price
-- Average trade price
-
-VWAP:
-
-```text
-sum(price * size) / sum(size)
-```
+- Trade count
+- Ingestion timestamp
 
 Requirements:
 
-- Use event time.
-- Use a watermark.
-- Use Spark stateful window aggregation.
-- Handle zero-volume windows safely.
-- Preserve financial precision where practical.
-- Publish results to:
+- Financial values must use appropriate Decimal types.
+- Volume must use an appropriate numeric type.
+- Define timestamp semantics.
+- Handle updated bars consistently.
+- Design appropriate partitioning and ordering keys.
+
+### Task 3.5 — Design Aggregations Table
+
+Create:
 
 ```text
-market.analytics.trade_1m
+market_data.trade_aggregates_1m
 ```
-
-### Task 8.2 — Implement Aggregation Output Schema
-
-Define a stable schema for one-minute trade aggregations.
 
 Include:
 
@@ -460,344 +255,476 @@ Include:
 - Minimum price
 - Maximum price
 - Average price
-
-Include any additional metadata required by the architecture.
-
-### Task 8.3 — Test Aggregation Correctness
-
-Test aggregation calculations with deterministic input data.
-
-Verify:
-
-- Trade count
-- Total volume
-- VWAP
-- Minimum price
-- Maximum price
-- Average price
-- Window boundaries
-- Events arriving out of order
-- Duplicate events
-- Late events
-
-Ensure calculations are mathematically correct.
-
----
-
-# Phase 9 — Streaming Application
-
-### Task 9.1 — Implement the Streaming Application
-
-Create the main Spark Structured Streaming application.
+- Processing timestamp
 
 Requirements:
 
-- Initialize Spark.
-- Load configuration.
-- Initialize Kafka topics when appropriate.
-- Start the streaming queries.
-- Handle multiple input streams.
-- Configure checkpoint locations.
-- Provide clear logs.
-- Handle failures.
-- Stop gracefully.
+- Use appropriate data types.
+- Define window semantics.
+- Design keys for symbol/time-range queries.
+- Ensure duplicate aggregation writes can be handled.
 
-Reuse existing project architecture where possible.
+### Task 3.6 — Implement Schema Initialization
 
-### Task 9.2 — Implement Independent Streaming Queries
-
-Implement separate streaming queries for:
-
-- Trades
-- Quotes
-- Bars
-- Trade aggregations
-- Dead-letter events
+Implement table initialization using SQL migrations or the existing project convention.
 
 Requirements:
 
-- Use separate checkpoint locations for independent queries.
-- Ensure failure in one query does not unnecessarily terminate unrelated queries.
-- Make query names identifiable.
-- Track query status.
-
-### Task 9.3 — Implement Graceful Shutdown
-
-Support:
-
-- SIGINT
-- SIGTERM
-
-Requirements:
-
-- Stop streaming queries gracefully.
-- Allow Spark to complete available work where practical.
-- Close Kafka resources.
-- Avoid corrupting checkpoints.
-- Ensure the process exits cleanly.
+- All tables can be initialized from a clean database.
+- Initialization is idempotent.
+- Schema changes are versioned or otherwise tracked.
+- Existing tables and data are not destroyed.
+- Document how schema changes are applied.
 
 ---
 
-# Phase 10 — Observability
+# Phase 4 — Data Ingestion Integration
 
-### Task 10.1 — Add Streaming Metrics
+### Task 4.1 — Define ClickHouse Sink Architecture
 
-Track at minimum:
+Review the existing Spark streaming application.
 
-- Input records per second
-- Processed records per second
-- Invalid records
-- Duplicate records
-- Late records
-- Kafka publishing errors
-- Batch duration
-- Processing latency
-- Streaming query status
+Implement the ClickHouse integration using Spark Structured Streaming `foreachBatch` or an equivalent appropriate integration.
 
-Use Spark's available streaming progress information.
+Preferred approach:
 
-### Task 10.2 — Improve Logging
-
-Add structured logs for:
-
-- Application startup
-- Query startup
-- Batch processing
-- Processing failures
-- Kafka failures
-- Checkpoint recovery
-- Shutdown
-
-Avoid logging entire high-volume market data payloads.
-
-### Task 10.3 — Implement Health Reporting
-
-Expose or report the current status of the streaming application.
-
-Include:
-
-- Running queries
-- Query status
-- Last successful batch
-- Processing errors
-- Kafka connectivity
-
-Keep this simple.
-
-Prometheus and Grafana integration is out of scope for this milestone.
-
----
-
-# Phase 11 — Testing
-
-### Task 11.1 — Unit Tests
-
-Implement tests for:
-
-- Event validation
-- Deduplication keys
-- Data transformations
-- Schema parsing
-- Aggregation calculations
-- Watermark configuration
-- Dead-letter formatting
-
-Use deterministic fixtures.
-
-### Task 11.2 — Spark Streaming Tests
-
-Test streaming transformations using local Spark.
-
-Verify:
-
-- Valid event processing
-- Invalid event handling
-- Deduplication
-- Event-time windows
-- Out-of-order events
-- Watermarks
-- Aggregations
-- Checkpoint behavior where practical
-
-Keep tests independent of external market data providers.
-
-### Task 11.3 — Kafka Integration Tests
-
-Use the existing local Kafka infrastructure.
-
-Test:
-
-1. Produce input events to Kafka.
-2. Start Spark streaming.
-3. Verify processed events appear in output topics.
-4. Verify invalid events appear in DLQ.
-5. Verify aggregations are correct.
-6. Verify restart and checkpoint recovery.
-
-Do not require real Alpaca API credentials.
-
-### Task 11.4 — Failure Testing
-
-Test:
-
-- Kafka temporarily unavailable.
-- Malformed JSON.
-- Invalid events.
-- Spark process restart.
-- Duplicate input events.
-- Late events.
-- Kafka sink failures where practical.
-
-Ensure failures are handled without silently losing data.
-
----
-
-# Phase 12 — CLI and Operations
-
-### Task 12.1 — Add CLI Commands
-
-Add commands consistent with the existing CLI.
-
-Example:
-
-```bash
-python -m stock_market_platform stream start
+```text
+Kafka
+  │
+  ▼
+Spark Structured Streaming
+  │
+  ▼
+foreachBatch
+  │
+  ▼
+ClickHouse batch insert
 ```
 
-Optional commands:
+Requirements:
 
-```bash
-python -m stock_market_platform stream status
-python -m stock_market_platform stream stop
+- Do not introduce a separate Spark cluster.
+- Spark continues running locally.
+- ClickHouse continues running in Docker.
+- Reuse existing Spark transformations.
+- Keep ClickHouse-specific code separate from transformation logic.
+- Avoid duplicating event processing.
+
+Document the selected approach and its delivery guarantees.
+
+### Task 4.2 — Implement Trades Sink
+
+Persist processed trades into:
+
+```text
+market_data.market_trades
 ```
 
-Use the existing CLI framework if one exists.
+Requirements:
 
-Avoid introducing unnecessary CLI dependencies.
+- Consume the existing processed trade stream.
+- Use batch inserts.
+- Preserve the existing event schema.
+- Map fields explicitly.
+- Preserve event timestamps.
+- Use appropriate numeric precision.
+- Handle empty batches.
+- Log batch statistics.
 
-### Task 12.2 — Add Operational Scripts
+### Task 4.3 — Implement Quotes Sink
 
-Provide simple scripts or Makefile targets for:
+Persist processed quotes into:
 
-- Starting infrastructure
-- Starting stream processing
-- Running tests
-- Viewing logs
-- Checking Kafka topics
-- Stopping infrastructure
+```text
+market_data.market_quotes
+```
 
-Do not duplicate existing scripts.
+Requirements:
 
-### Task 12.3 — Document Checkpoint Management
+- Consume the existing processed quote stream.
+- Use batch inserts.
+- Map fields explicitly.
+- Preserve timestamps and market data fields.
+- Handle empty batches.
+- Log batch statistics.
 
-Document:
+### Task 4.4 — Implement Bars Sink
 
-- Checkpoint location
-- Checkpoint persistence
-- Restart behavior
-- Recovery behavior
-- When checkpoints may be safely deleted
-- Consequences of deleting checkpoints
-- How to reset streaming state for development
+Persist processed bars into:
 
-Checkpoint deletion must never be performed automatically.
+```text
+market_data.market_bars
+```
+
+Requirements:
+
+- Consume the existing processed bar stream.
+- Use batch inserts.
+- Handle updated bars according to existing event semantics.
+- Map fields explicitly.
+- Preserve timeframe and timestamp information.
+- Log batch statistics.
+
+### Task 4.5 — Implement Aggregations Sink
+
+Persist one-minute trade aggregations into:
+
+```text
+market_data.trade_aggregates_1m
+```
+
+Requirements:
+
+- Consume the existing aggregation stream.
+- Use batch inserts.
+- Preserve window start and end.
+- Map fields explicitly.
+- Ensure the sink can tolerate retries.
+- Log batch statistics.
 
 ---
 
-# Phase 13 — Documentation
+# Phase 5 — Reliability
 
-### Task 13.1 — Write Stream Processing Documentation
+### Task 5.1 — Implement Batch Insertion
+
+Implement efficient batch insertion.
+
+Requirements:
+
+- Avoid inserting one record at a time.
+- Support configurable batch sizes.
+- Handle empty batches.
+- Avoid loading excessively large batches into driver memory.
+- Use appropriate ClickHouse insertion methods.
+- Log rows inserted and batch duration.
+
+### Task 5.2 — Implement Retry Handling
+
+Implement retry handling for transient ClickHouse errors.
+
+Requirements:
+
+- Retry transient connection and server errors.
+- Use exponential backoff.
+- Limit retry attempts.
+- Do not retry permanent schema or data errors indefinitely.
+- Log failures.
+- Allow Spark to retry failed batches when appropriate.
+
+### Task 5.3 — Implement Duplicate Handling
+
+Review Spark checkpoint and `foreachBatch` retry behavior.
+
+ClickHouse inserts are not automatically atomic with Spark checkpoint commits.
+
+Implement a documented duplicate-handling strategy.
+
+Requirements:
+
+- Identify stable event IDs or deterministic keys.
+- Handle retried batches.
+- Avoid silently assuming exactly-once delivery.
+- Use appropriate ClickHouse table engines or deduplication strategies.
+- Document any eventual-consistency behavior.
+- Ensure analytical queries account for duplicates where necessary.
+
+Do not claim exactly-once delivery unless it is actually guaranteed and tested.
+
+### Task 5.4 — Implement Checkpoint Configuration
+
+Configure separate persistent checkpoints for ClickHouse sink queries.
+
+Requirements:
+
+- Each independent streaming query has its own checkpoint.
+- Checkpoints persist across application restarts.
+- Checkpoint locations are configurable.
+- Restart behavior is documented.
+- Checkpoint deletion is not automatic.
+
+### Task 5.5 — Implement Graceful Failure Handling
+
+Ensure:
+
+- ClickHouse connection failures are handled.
+- Failed batches are not silently discarded.
+- Streaming queries expose failure status.
+- Errors are logged.
+- Shutdown is graceful.
+- Restart recovery is possible.
+
+---
+
+# Phase 6 — Querying and Analytics
+
+### Task 6.1 — Implement Basic Market Queries
+
+Create SQL queries demonstrating:
+
+- Latest trade per symbol
+- Latest quote per symbol
+- Latest bar per symbol
+- Trades within a time range
+- Quotes within a time range
+- Bars within a time range
+
+Use appropriate ClickHouse query patterns.
+
+### Task 6.2 — Implement Aggregation Queries
+
+Create queries demonstrating:
+
+- One-minute trade statistics
+- VWAP over a time range
+- Volume by symbol
+- Trade count by symbol
+- Highest-volume symbols
+- Price range over a time period
+
+### Task 6.3 — Implement Query Examples
 
 Create:
 
 ```text
-docs/stream-processing/
+docs/analytics/queries/
+```
+
+Add SQL files containing reusable analytical queries.
+
+Requirements:
+
+- Queries must be runnable against the implemented schema.
+- Avoid unnecessary complexity.
+- Document query purpose.
+- Account for duplicate-handling strategy.
+
+### Task 6.4 — Validate Query Performance
+
+Evaluate representative queries.
+
+Review:
+
+- Partition pruning
+- Sorting keys
+- Filtering by symbol
+- Filtering by timestamp
+- Aggregation performance
+
+Do not introduce premature optimization.
+
+Document any necessary schema adjustments.
+
+---
+
+# Phase 7 — Application Integration
+
+### Task 7.1 — Integrate ClickHouse Sink Into Streaming Application
+
+Integrate ClickHouse sinks into the existing Spark streaming application.
+
+Requirements:
+
+- Reuse existing configuration.
+- Reuse existing event schemas.
+- Do not duplicate transformations.
+- Use independent streaming queries where appropriate.
+- Configure separate checkpoint locations.
+- Ensure failure handling is consistent.
+
+### Task 7.2 — Implement CLI Integration
+
+Extend the existing CLI.
+
+Example:
+
+```bash
+uv run python -m stock_market_platform stream start
+```
+
+The application should support starting the complete streaming pipeline, including Kafka processing and ClickHouse persistence.
+
+If useful, provide commands to initialize the ClickHouse database:
+
+```bash
+uv run python -m stock_market_platform storage init
+```
+
+Follow the existing CLI conventions.
+
+### Task 7.3 — Add Operational Commands
+
+Provide appropriate commands or Makefile targets for:
+
+- Initializing ClickHouse schema
+- Starting infrastructure
+- Starting stream processing
+- Running integration tests
+- Querying ClickHouse
+- Viewing application logs
+
+Do not duplicate existing operational scripts.
+
+---
+
+# Phase 8 — Testing
+
+### Task 8.1 — Unit Tests
+
+Implement tests for:
+
+- ClickHouse configuration
+- Event-to-table mapping
+- Data type conversion
+- Timestamp conversion
+- Batch formatting
+- Retry behavior
+- Schema initialization logic
+
+Use mocks where appropriate.
+
+### Task 8.2 — ClickHouse Integration Tests
+
+Use the existing local ClickHouse instance.
+
+Test:
+
+- Database initialization
+- Table initialization
+- Inserting trades
+- Inserting quotes
+- Inserting bars
+- Inserting aggregations
+- Querying inserted data
+- Data type correctness
+
+Do not require external market data credentials.
+
+### Task 8.3 — Spark Integration Tests
+
+Test the Spark-to-ClickHouse pipeline.
+
+Verify:
+
+1. Produce events to Kafka.
+2. Start Spark streaming.
+3. Process events.
+4. Insert into ClickHouse.
+5. Query ClickHouse.
+6. Verify expected values.
+
+Test all four data categories.
+
+### Task 8.4 — Failure and Recovery Tests
+
+Test:
+
+- ClickHouse temporarily unavailable
+- Failed insert
+- Spark restart
+- Checkpoint recovery
+- Batch retry
+- Duplicate batch
+- Malformed input
+- Schema mismatch
+
+Ensure failures are visible and data is not silently discarded.
+
+### Task 8.5 — End-to-End Test
+
+Perform a complete local integration test:
+
+```text
+Synthetic Event Generator
+        │
+        ▼
+Kafka
+        │
+        ▼
+Spark Structured Streaming
+        │
+        ├── Validation
+        ├── Deduplication
+        └── Aggregation
+        │
+        ▼
+ClickHouse
+        │
+        ▼
+SQL Queries
+```
+
+Verify that generated data is correctly persisted and queryable.
+
+---
+
+# Phase 9 — Documentation
+
+### Task 9.1 — Document ClickHouse Architecture
+
+Create:
+
+```text
+docs/storage/
     architecture.md
-    schemas.md
-    data-quality.md
-    event-time.md
+    schema.md
     operations.md
+    reliability.md
 ```
 
 Document:
 
-- Pipeline architecture
-- Input/output topics
-- Event schemas
-- Validation rules
-- Deduplication
-- Watermarks
-- Late events
-- Aggregation logic
-- Checkpointing
-- Failure recovery
-- Delivery guarantees
+- ClickHouse role
+- Database structure
+- Tables
+- Data types
+- Partitioning
+- Sorting keys
+- Ingestion architecture
+- Batch inserts
+- Retry handling
+- Duplicate handling
+- Checkpoints
+- Recovery
 - Limitations
 
-### Task 13.2 — Update README
+### Task 9.2 — Document Analytical Queries
 
-Add:
+Document how to run the example SQL queries.
 
-- Stream processing overview
-- Prerequisites
-- Setup
-- Configuration
-- Running the application
+Include examples for:
+
+- Trades
+- Quotes
+- Bars
+- Aggregations
+
+### Task 9.3 — Update README
+
+Update the project README with:
+
+- Analytics storage overview
+- ClickHouse setup
+- Schema initialization
+- Starting the streaming pipeline
+- Querying data
 - Running tests
 - Troubleshooting
 
-Keep the README concise.
+Keep it concise.
 
-### Task 13.3 — Update Architecture Documentation
+### Task 9.4 — Update Architecture Diagram
 
-Update the project architecture to include Spark Structured Streaming.
-
-Show:
+Update the project architecture:
 
 ```text
-Alpaca
-   │
-   ▼
+Market Data Provider
+        │
+        ▼
 Python Ingestion
-   │
-   ▼
-Kafka — Raw + Canonical Events
-   │
-   ▼
-Spark Structured Streaming
-   │
-   ├── Validation
-   ├── Deduplication
-   ├── Event-time processing
-   └── Aggregations
-   │
-   ▼
-Kafka — Processed Events
-   │
-   ▼
-Kafka — Analytics Events
-```
-
-ClickHouse integration remains a future milestone.
-
----
-
-# Phase 14 — Final Verification
-
-### Task 14.1 — Run Full Test Suite
-
-Run all project tests.
-
-Fix regressions introduced by Milestone 4.
-
-Do not modify unrelated code.
-
-### Task 14.2 — Perform End-to-End Test
-
-Verify the complete local pipeline:
-
-```text
-Kafka input topics
+        │
+        ▼
+Kafka
         │
         ▼
 Spark Structured Streaming
@@ -805,55 +732,81 @@ Spark Structured Streaming
         ├── Validation
         ├── Deduplication
         ├── Event-time processing
-        └── Aggregation
+        └── Aggregations
+        │
+        ├──────────────► Kafka Processed Topics
         │
         ▼
-Kafka output topics
+ClickHouse
+        │
+        ├── Trades
+        ├── Quotes
+        ├── Bars
+        └── Aggregations
 ```
 
-Use synthetic events from the existing event generator.
+---
 
-Verify output data manually or with automated assertions.
+# Phase 10 — Final Verification
 
-### Task 14.3 — Verify Restart Recovery
+### Task 10.1 — Run Full Test Suite
 
-Perform the following:
+Run all project tests.
 
-1. Start Kafka.
-2. Start Spark streaming.
-3. Produce test events.
-4. Confirm output.
-5. Stop Spark.
-6. Restart Spark using the same checkpoint directory.
-7. Produce more events.
-8. Verify processing resumes correctly.
+Fix regressions introduced by Milestone 5.
 
-### Task 14.4 — Review Resource Consumption
+Do not modify unrelated functionality.
 
-Evaluate resource consumption on the local machine.
+### Task 10.2 — Verify Clean Initialization
+
+Verify that the system can initialize ClickHouse from a clean database.
 
 Requirements:
 
-- No unnecessary Spark cluster.
-- Avoid excessive memory allocation.
-- Ensure Kafka and Spark can run simultaneously.
-- Document recommended local settings.
+- Database creation succeeds.
+- All tables are created.
+- Initialization is repeatable.
+- No existing data is accidentally deleted.
 
-### Task 14.5 — Final Review
+### Task 10.3 — Verify End-to-End Pipeline
+
+Verify:
+
+- Kafka is running.
+- Spark is running locally.
+- ClickHouse is running.
+- Events are processed.
+- Data is persisted.
+- Analytical queries return expected results.
+
+### Task 10.4 — Verify Recovery
+
+Perform the following:
+
+1. Start infrastructure.
+2. Initialize ClickHouse.
+3. Start streaming.
+4. Produce test events.
+5. Verify persisted data.
+6. Stop Spark.
+7. Restart Spark using existing checkpoints.
+8. Produce additional events.
+9. Verify processing resumes.
+10. Verify duplicate behavior.
+
+### Task 10.5 — Final Review
 
 Verify:
 
 - All tests pass.
-- Streaming application starts successfully.
-- Kafka topics are correct.
+- ClickHouse schemas are documented.
+- Data is queryable.
+- Streaming integration works.
 - Checkpoints persist.
-- Restart recovery works.
-- Invalid events are handled.
-- Aggregations are correct.
-- Documentation is complete.
+- Retry behavior works.
+- Duplicate behavior is documented.
 - No credentials are committed.
-- No unnecessary dependencies were introduced.
-- No future milestone functionality was implemented.
+- No future milestone functionality was introduced.
 
 Provide a final summary containing:
 
@@ -868,42 +821,43 @@ Provide a final summary containing:
 
 # Definition of Done
 
-Milestone 4 is complete when:
-
-- [ ] Spark Structured Streaming runs locally.
-- [ ] Kafka input streams are consumed successfully.
-- [ ] Trades, quotes, and bars are parsed using explicit schemas.
-- [ ] Invalid events are routed to a DLQ.
-- [ ] Valid events are published to processed topics.
-- [ ] Deduplication is implemented.
-- [ ] Event-time processing is implemented.
-- [ ] Watermarks are configured.
-- [ ] Late-event behavior is documented and tested.
-- [ ] One-minute trade aggregations are correct.
-- [ ] Checkpoints are persistent.
-- [ ] Restart recovery works.
-- [ ] Graceful shutdown works.
-- [ ] Metrics and logs are available.
-- [ ] Automated tests pass.
-- [ ] End-to-end Kafka + Spark test passes.
-- [ ] Documentation is complete.
+- [ ] ClickHouse client integrated.
+- [ ] Database initialization implemented.
+- [ ] Trades table implemented.
+- [ ] Quotes table implemented.
+- [ ] Bars table implemented.
+- [ ] One-minute aggregations table implemented.
+- [ ] Schema initialization is idempotent.
+- [ ] Spark streaming writes to ClickHouse.
+- [ ] Batch inserts implemented.
+- [ ] Retry handling implemented.
+- [ ] Duplicate handling strategy implemented and documented.
+- [ ] Persistent checkpoints configured.
+- [ ] Analytical SQL queries implemented.
+- [ ] Integration tests pass.
+- [ ] End-to-end test passes.
+- [ ] Recovery test passes.
+- [ ] Documentation complete.
 
 ---
 
 # Instructions for GitHub Copilot Agent
 
 1. Execute only one task at a time.
-2. Before implementing a task, inspect the existing implementation and related files.
-3. Follow the existing project structure and coding conventions.
-4. Do not duplicate existing functionality.
-5. Do not implement tasks from future milestones.
-6. Do not modify unrelated files.
-7. Do not introduce unnecessary dependencies.
-8. Keep implementation simple and suitable for a local development environment.
-9. Add tests for new functionality.
-10. Run relevant tests after each task.
-11. Update the milestone plan by marking completed tasks.
-12. Report the implementation, changed files, tests, and any issues after each task.
-13. Stop after completing the requested task and wait for further instructions.
+2. Inspect the existing implementation before making changes.
+3. Follow existing architecture and coding conventions.
+4. Reuse existing functionality.
+5. Do not duplicate Kafka or Spark processing logic.
+6. Do not implement future milestones.
+7. Do not modify unrelated files.
+8. Do not introduce unnecessary dependencies.
+9. Keep the implementation suitable for local development.
+10. Add tests for new functionality.
+11. Run relevant tests after each task.
+12. Update this plan by marking completed tasks.
+13. Report changed files, implementation details, tests, and issues after each task.
+14. Stop after the requested task and wait for further instructions.
 
-Start with **Task 1.1 — Review the Existing Project**. Do not implement anything until the review is complete.
+Start with **Task 1.1 — Review Existing Architecture**.
+
+Do not implement anything until the review is complete.

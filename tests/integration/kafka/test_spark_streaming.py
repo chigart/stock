@@ -3,6 +3,8 @@ from __future__ import annotations
 import json
 import time
 from collections.abc import Iterator
+from datetime import datetime, timezone
+from decimal import ROUND_HALF_UP, Decimal
 from uuid import NAMESPACE_URL, uuid5
 
 import pytest
@@ -13,6 +15,7 @@ from confluent_kafka import Consumer, Producer
 from pyspark.sql import SparkSession
 
 from stock_market_platform.config import KafkaSettings, SparkSettings
+from stock_market_platform.events import serialize_event
 from stock_market_platform.kafka.admin import KafkaAdmin
 from stock_market_platform.spark.aggregation import aggregate_trades
 from stock_market_platform.spark.deduplication import deduplicate_market_events
@@ -26,6 +29,7 @@ from stock_market_platform.spark.sinks import (
     write_kafka_stream,
 )
 from stock_market_platform.spark.sources import TOPIC_EVENT_TYPES, read_market_topic
+from stock_market_platform.synthetic import SyntheticMarketDataGenerator
 from tests.infrastructure.availability import require_any_tcp_endpoint
 from tests.infrastructure.config import IntegrationSettings
 
@@ -74,6 +78,14 @@ def test_kafka_spark_processing_dlq_aggregation_and_checkpoint_recovery(
     for topic in temporary_topics:
         assert admin.create_topic(topic, partitions=1, replication_factor=1, config={})
 
+    generator = SyntheticMarketDataGenerator(seed=42)
+    first_trade = generator.generate_trade(
+        "AAPL", datetime(2026, 1, 2, 15, 30, 10, tzinfo=timezone.utc)
+    )
+    second_trade = generator.generate_trade(
+        "AAPL", datetime(2026, 1, 2, 15, 30, 20, tzinfo=timezone.utc)
+    )
+
     monkeypatch.setitem(TOPIC_EVENT_TYPES, input_topic, "trade")
     source = read_market_topic(spark, spark_settings, input_topic)
     valid, invalid = validate_market_events(source, "trade")
@@ -110,9 +122,9 @@ def test_kafka_spark_processing_dlq_aggregation_and_checkpoint_recovery(
             kafka_settings,
             input_topic,
             [
-                _trade("trade-1", "2026-01-02T15:30:10Z", "12.00", "3"),
-                _trade("trade-1-copy", "2026-01-02T15:30:10Z", "12.00", "3", "trade-1"),
-                _trade("trade-2", "2026-01-02T15:30:20Z", "10.00", "2"),
+                serialize_event(first_trade),
+                serialize_event(first_trade),
+                serialize_event(second_trade),
                 _trade("invalid-trade", "2026-01-02T15:30:30Z", "-1", "1"),
             ],
         )
@@ -155,11 +167,16 @@ def test_kafka_spark_processing_dlq_aggregation_and_checkpoint_recovery(
     processed_events = _consume_json(kafka_settings, processed_topic, expected=4)
     dead_letter_events = _consume_json(kafka_settings, dlq_topic, expected=1)
     aggregate_events = _consume_json(kafka_settings, aggregation_topic, expected=1)
+    expected_volume = first_trade.quantity + second_trade.quantity
+    expected_vwap = (
+        (first_trade.price * first_trade.quantity + second_trade.price * second_trade.quantity)
+        / expected_volume
+    ).quantize(Decimal("0.0000000001"), rounding=ROUND_HALF_UP)
 
     assert len({event["trade_id"] for event in processed_events}) == 4
     assert {event["trade_id"] for event in processed_events} == {
-        "trade-1",
-        "trade-2",
+        first_trade.trade_id,
+        second_trade.trade_id,
         "watermark-advance",
         "after-restart",
     }
@@ -172,8 +189,8 @@ def test_kafka_spark_processing_dlq_aggregation_and_checkpoint_recovery(
     )
     assert len(aggregate_events) == 1
     assert aggregate_events[0]["trade_count"] == 2
-    assert aggregate_events[0]["total_volume"] == "5.0000000000"
-    assert aggregate_events[0]["vwap"] == "11.2000000000"
+    assert aggregate_events[0]["total_volume"] == f"{expected_volume:.10f}"
+    assert aggregate_events[0]["vwap"] == f"{expected_vwap:.10f}"
 
 
 def _trade(

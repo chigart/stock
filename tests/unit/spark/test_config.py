@@ -14,7 +14,6 @@ def test_spark_settings_defaults_and_environment_values() -> None:
     assert defaults.driver_memory == "4g"
     assert defaults.shuffle_partitions == 4
     assert defaults.watermark_delay == "2 minutes"
-    assert defaults.window_duration == "1 minute"
     assert defaults.trigger_interval == "10 seconds"
 
     settings = load_spark_settings(
@@ -28,7 +27,6 @@ def test_spark_settings_defaults_and_environment_values() -> None:
             "SPARK_LOG_LEVEL": "INFO",
             "SPARK_KAFKA_STARTING_OFFSETS": '{"market.trades":{"0":12,"1":-2}}',
             "STREAMING_WATERMARK_DELAY": "5 minutes",
-            "STREAMING_WINDOW_DURATION": "30 seconds",
             "STREAMING_TRIGGER_INTERVAL": "1 second",
         }
     )
@@ -42,7 +40,6 @@ def test_spark_settings_defaults_and_environment_values() -> None:
     assert settings.log_level == "INFO"
     assert settings.kafka_starting_offsets == '{"market.trades":{"0":12,"1":-2}}'
     assert settings.watermark_delay == "5 minutes"
-    assert settings.window_duration == "30 seconds"
     assert settings.trigger_interval == "1 second"
 
 
@@ -55,7 +52,6 @@ def test_spark_settings_defaults_and_environment_values() -> None:
         ("shuffle_partitions", 0),
         ("log_level", "VERBOSE"),
         ("watermark_delay", "0 seconds"),
-        ("window_duration", "one minute"),
         ("trigger_interval", "10"),
         ("kafka_starting_offsets", "invalid"),
         ("kafka_starting_offsets", '{"market.trades":{"-1":0}}'),

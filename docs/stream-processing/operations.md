@@ -1,0 +1,117 @@
+# Stream-processing operations
+
+## Prerequisites and setup
+
+The application runs Spark locally; it does not require a separate cluster.
+Install Docker Compose v2, Python 3.11 or newer, and Java 17, 21, or 25. Install
+the application and its optional Spark dependency in the active environment:
+
+```bash
+python -m pip install -e ".[spark]"
+cp .env.example .env
+```
+
+Set local credentials in `.env` for Compose services as described in the
+[infrastructure guide](../infrastructure.md). Do not commit `.env`. Java must
+be available on `PATH`; the first Spark session downloads the pinned Kafka
+connector from Maven Central.
+
+## Configuration and running
+
+Spark reads `.env` from the repository root, with process environment
+variables taking precedence. The defaults are local mode `local[2]`, a 4 GiB
+driver heap, four shuffle partitions, a two-minute watermark, fixed one-minute
+trade windows, and a ten-second trigger. On a 16 GB development machine these
+settings avoid a cluster and keep Spark parallelism bounded; adjust
+`SPARK_DRIVER_MEMORY`, `SPARK_MASTER`, and `SPARK_SHUFFLE_PARTITIONS` if the
+host has less available memory or other workloads are running.
+
+Relevant settings:
+
+| Setting | Default | Purpose |
+|---|---|---|
+| `SPARK_MASTER` | `local[2]` | Local Spark execution mode |
+| `SPARK_APP_NAME` | `market-stream-processing` | Spark application name |
+| `KAFKA_BOOTSTRAP_SERVERS` | `localhost:9092` | Kafka host endpoint |
+| `SPARK_CHECKPOINT_DIR` | `./data/checkpoints` | Persistent query checkpoint root |
+| `SPARK_DRIVER_MEMORY` | `4g` | Spark driver heap |
+| `SPARK_SHUFFLE_PARTITIONS` | `4` | SQL shuffle parallelism |
+| `SPARK_LOG_LEVEL` | `WARN` | Spark log level |
+| `SPARK_KAFKA_STARTING_OFFSETS` | `earliest` | New-query initial Kafka offsets |
+| `STREAMING_WATERMARK_DELAY` | `2 minutes` | Event-time state horizon |
+| `STREAMING_TRIGGER_INTERVAL` | `10 seconds` | Processing trigger interval |
+
+Start Kafka and initialize required topics, then start the application:
+
+```bash
+make up
+make kafka-topics-init
+make stream-start
+```
+
+Use Ctrl-C or SIGTERM for graceful shutdown. Check or stop a locally started
+process with `make stream-status` or `make stream-stop`. Process status is not a
+Spark query health check; inspect structured application logs for query
+failures, batch metrics, watermarks, and startup/shutdown health reports.
+
+## Checkpoints and recovery
+
+Each query stores offsets and state under
+`SPARK_CHECKPOINT_DIR/kafka/<query-name>`. The query names are
+`processed-trades`, `processed-quotes`, `processed-bars`,
+`trade-1m-aggregation`, and `dead-letter-trades`, `dead-letter-quotes`, and
+`dead-letter-bars`. Keep this local directory across restarts and use the same
+checkpoint location and query names to resume. When a checkpoint exists,
+Spark resumes its recorded offsets; `SPARK_KAFKA_STARTING_OFFSETS` applies only
+to a new query without a checkpoint.
+
+Never delete checkpoints as part of routine startup or shutdown. Only after
+stopping the application, an intentional development reset of the default
+checkpoint root is:
+
+```bash
+rm -r -- ./data/checkpoints/kafka
+```
+
+For a customized checkpoint root, resolve and verify its `kafka` subdirectory
+before removing it. Deletion forgets source offsets and stateful deduplication
+and aggregation state. A subsequent start can replay retained Kafka records,
+emit duplicate output, or miss records that Kafka has already expired. It
+does not delete Kafka topic data. Spark/Kafka delivery is at-least-once, not
+exactly-once; see [architecture](architecture.md#delivery-and-limitations).
+
+## Testing
+
+Run Spark unit tests without requiring Kafka, and the Kafka + Spark end-to-end
+test against local infrastructure:
+
+```bash
+make test-spark
+make up
+make test-spark-integration
+```
+
+The integration test publishes deterministic synthetic trades, checks
+processed events, DLQ routing and aggregate calculations, then restarts a
+query with its checkpoint and verifies processing resumes. The full project
+suite is `python -m pytest`; it excludes opt-in external-provider tests by
+default. `make test-integration` runs tests that require the configured local
+services. No Alpaca credentials are needed for Spark tests.
+
+## Troubleshooting
+
+- **Spark cannot find Java:** install a supported Java 17, 21, or 25 runtime and
+  verify `java --version` and `JAVA_HOME`.
+- **Kafka connection fails:** verify `make status`, broker health, and that
+  `KAFKA_BOOTSTRAP_SERVERS` points to the host listener.
+- **Kafka connector download fails:** check Maven Central network access; the
+  connector is resolved when Spark creates its session.
+- **A query fails:** inspect its structured error and Kafka logs. Other query
+  failures are reported independently. Correct the cause and restart with the
+  same checkpoint to resume.
+- **Output appears delayed:** trade aggregates are emitted only after the
+  event-time watermark finalizes the window. Inspect watermark progress and
+  the configured delay.
+- **Checkpoint cannot be reused:** do not delete it automatically. Stop the
+  application and investigate changed query definitions, permissions, or
+  checkpoint contents before deciding whether an intentional reset is needed.

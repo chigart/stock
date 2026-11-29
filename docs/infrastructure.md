@@ -59,7 +59,7 @@ never commit it or put real credentials in documentation.
 | `POSTGRES_APP_USER`, `POSTGRES_APP_PASSWORD` | Non-superuser application/test account |
 | `SPARK_MASTER`, `SPARK_APP_NAME`, `SPARK_CHECKPOINT_DIR` | Local Spark execution, application name, and default checkpoint directory |
 | `SPARK_DRIVER_MEMORY`, `SPARK_SHUFFLE_PARTITIONS`, `SPARK_LOG_LEVEL` | Spark driver heap, SQL parallelism, and logging |
-| `STREAMING_WATERMARK_DELAY`, `STREAMING_WINDOW_DURATION`, `STREAMING_TRIGGER_INTERVAL` | Structured Streaming event-time and trigger defaults |
+| `STREAMING_WATERMARK_DELAY`, `STREAMING_TRIGGER_INTERVAL` | Structured Streaming event-time and trigger defaults |
 
 Bootstrap credentials are distinct from application credentials. Applications
 and tests should use the `*_APP_USER` and `*_APP_PASSWORD` settings, not the

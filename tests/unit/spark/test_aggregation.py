@@ -81,10 +81,11 @@ def test_trade_aggregation_calculations_windows_duplicates_and_late_events(
         [StructField("event", market_event_schema("trade"), True)]
     )
     events = spark.readStream.schema(input_schema).json(str(input_dir))
+    settings = SparkSettings(watermark_delay="1 minute")
     deduplicated = deduplicate_market_events(
         events,
         "trade",
-        SparkSettings(watermark_delay="1 minute"),
+        settings,
         preserve_event_time=True,
     )
     aggregations = aggregate_trades(deduplicated)
@@ -150,7 +151,9 @@ def test_trade_aggregation_calculations_windows_duplicates_and_late_events(
         "avg_price": "10.0000000000",
     }
     assert ("AAPL", "2026-01-02T15:31:00Z") in by_window
-    assert by_window[("AAPL", "2026-01-02T15:31:00Z")]["trade_count"] == 1
+    boundary_window = by_window[("AAPL", "2026-01-02T15:31:00Z")]
+    assert boundary_window["window_end"] == "2026-01-02T15:32:00Z"
+    assert boundary_window["trade_count"] == 1
     assert by_window[("ZERO", "2026-01-02T15:30:00Z")]["vwap"] is None
 
 
