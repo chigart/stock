@@ -88,13 +88,17 @@ advanced past an event's time, Spark may drop it and expire associated
 deduplication or aggregation state. Dropped records are not sent to the
 malformed-data DLQ and are not retroactively added to finalized aggregates.
 
-The Spark session registers a query-progress listener that logs each batch's
-watermark and `late_rows_dropped` count, summed from the state operators'
-`numRowsDroppedByWatermark` metrics. These are per-batch counts; retries can
-report a batch again. The source topics retain records for seven days, allowing
-an operator to replay data for recovery or backfill; replaying does not itself
-correct an already published result. Spark does not guarantee processing of
-arbitrarily late events.
+The Spark session registers a query-progress listener that logs input and
+processed rates, trigger duration, execution (`addBatch`) latency, watermark,
+and rows dropped behind the watermark. Per-query `observe` metrics report
+invalid DLQ records and valid/processed records; for processed-event queries,
+duplicates are calculated as valid minus emitted minus late records. These are
+per-batch counts; retries can report a batch again. Spark does not expose a
+deduplication counter directly, so the duplicate count is derived from these
+observations and is scoped to the current batch. The source topics retain
+records for seven days, allowing an operator to replay data for recovery or
+backfill; replaying does not itself correct an already published result. Spark
+does not guarantee processing of arbitrarily late events.
 
 The one-minute aggregation consumes valid, deduplicated trades, uses a UTC
 event-time tumbling window and watermark, and publishes finalized windows in
@@ -168,11 +172,17 @@ The repository includes explicit Kafka JSON source schemas, canonical topic
 readers, per-event Spark validation and valid/invalid stream separation,
 original-byte-preserving DLQ serialization to `market.dlq`, configurable
 watermark-bounded deduplication for trades, quotes, and bars, per-batch
-watermark and late-row metrics, watermark-bounded one-minute trade aggregation,
-reusable Kafka serialization and checkpointed sink helpers, and idempotent
-topic initialization. Run `python -m stock_market_platform stream` to start
-the application. Processed trades, quotes, bars, trade aggregations, and each
-input stream's dead letters run as independent named queries with separate
-checkpoints. Startup and runtime failures are reported per query; active
-unrelated queries continue until shutdown. SIGINT and SIGTERM stop active
-queries and the Spark session gracefully.
+throughput, invalid, duplicate, late, duration, and latency metrics,
+watermark-bounded one-minute trade aggregation, reusable Kafka serialization
+and checkpointed sink helpers, and idempotent topic initialization. Run
+`python -m stock_market_platform stream` to start the application. Processed
+trades, quotes, bars, trade aggregations, and each input stream's dead letters
+run as independent named queries with separate checkpoints. Startup, query,
+batch, termination, checkpoint recovery candidates, and shutdown are logged
+with structured fields. Kafka-related query failures are counted separately
+from processing errors. Application health is reported at startup and
+shutdown, including active query statuses, last successful batches, errors,
+and point-in-time Kafka reachability; `SparkStreamingApplication.health_report`
+can be called for an on-demand report. Active unrelated queries continue after
+a query failure. SIGINT and SIGTERM stop active queries and the Spark session
+gracefully.

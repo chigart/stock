@@ -180,14 +180,16 @@ threads, the 4 GiB driver heap is appropriate for the 16 GiB development
 machine, and four shuffle partitions avoid Spark's much larger default for
 small local workloads. Adjust these settings in `.env` if required.
 
-`SPARK_CHECKPOINT_DIR` defaults to `./data/checkpoints`. It is a local path
-intended for streaming query checkpoints; assign a separate subdirectory to
-each query when streaming jobs are added. The watermark, window, and trigger
-settings are validated positive Spark durations. Event-time metrics log the
-watermark and per-batch rows Spark drops behind it. The Kafka connector is
-resolved as the Spark 4.3.0 / Scala 2.13 Maven package when a Spark session is
-created, so the first start requires access to Maven Central. The runnable
-streaming application and windowed aggregations are not implemented yet.
+`SPARK_CHECKPOINT_DIR` defaults to `./data/checkpoints`. Each streaming query
+uses a separate subdirectory below `kafka/`; keep these checkpoints for normal
+restarts. The watermark, window, and trigger settings are validated positive
+Spark durations. Structured logs report per-batch input and processed rates,
+invalid and duplicate records, late rows, batch duration, and execution
+latency. Startup/shutdown health reports include query statuses, last
+successful batches, processing and Kafka errors, and a point-in-time broker
+connectivity check. The Kafka connector is resolved as the Spark 4.3.0 / Scala
+2.13 Maven package when a Spark session is created, so the first start requires
+access to Maven Central.
 
 ## ClickHouse
 

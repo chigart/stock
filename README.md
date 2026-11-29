@@ -148,7 +148,10 @@ aggregations, and dead-letter events. Each query has its own checkpoint below
 `SPARK_CHECKPOINT_DIR/kafka`. Send SIGINT or SIGTERM to stop the queries
 gracefully. Topic initialization is safe to repeat: existing topics are
 preserved and configuration mismatches are reported without changing partition
-counts or deleting data.
+counts or deleting data. Structured logs include per-batch throughput, invalid,
+duplicate, and late-record counts, batch duration, and processing latency.
+Startup and shutdown health reports include query status, last successful
+batches, errors, and a point-in-time Kafka connectivity check.
 
 ### Alpaca ingestion workflow
 

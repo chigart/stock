@@ -59,8 +59,10 @@ dead-letter routing, watermark-bounded trade deduplication, one-minute trade
 aggregation, and the signal-aware streaming application are implemented. The
 application runs independent named queries with separate checkpoints for
 processed trades, quotes, bars, trade aggregates, and each input's dead letters.
-A failed query is reported without stopping unrelated queries. A backend API,
-a frontend, and Airflow orchestration are not implemented.
+Structured per-batch metrics and startup/shutdown health reports cover query
+status, data quality, Kafka reachability, and processing failures. A failed
+query is reported without stopping unrelated queries. A backend API, a
+frontend, and Airflow orchestration are not implemented.
 
 See the [ingestion architecture](ingestion/architecture.md) for provider
 responsibilities and topic flow, and [market-data limitations](ingestion/data-limitations.md)

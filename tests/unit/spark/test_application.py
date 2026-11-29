@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import Any, cast
 
 import pytest
+from confluent_kafka import KafkaException
 
 from stock_market_platform.config import SparkSettings
 from stock_market_platform.spark import application
@@ -14,6 +15,7 @@ class _Query:
     def __init__(self) -> None:
         self.isActive = True
         self.stopped = False
+        self.lastProgress = None
 
     def stop(self) -> None:
         self.isActive = False
@@ -108,6 +110,36 @@ def test_startup_failure_does_not_prevent_other_queries(monkeypatch) -> None:
     assert runner.query_statuses["processed-trades"] == "failed"
     assert runner.query_statuses["processed-quotes"] == "active"
     assert runner.query_statuses["processed-bars"] == "active"
+
+
+def test_health_report_includes_query_progress_errors_and_kafka_status(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _patch_query_starters(monkeypatch, [])
+
+    def fail_health_check(_settings):
+        raise KafkaException("broker unavailable")
+
+    monkeypatch.setattr(application, "get_broker_metadata", fail_health_check)
+    runner = application.SparkStreamingApplication(
+        cast(Any, _Spark()), SparkSettings()
+    )
+    runner._start_queries()
+    runner._record_failure("processed-trades", RuntimeError("Kafka broker unavailable"))
+
+    report = runner.health_report()
+
+    assert report["application_status"] == "degraded"
+    assert report["kafka_publish_errors"] == 1
+    assert report["processing_errors"] == 0
+    assert report["kafka_connectivity"] == {
+        "connected": False,
+        "error": "broker unavailable",
+    }
+    assert report["queries"]["processed-trades"] == {
+        "status": "failed",
+        "last_successful_batch": None,
+    }
 
 
 def test_run_stops_spark_and_queries_and_restores_signal_handlers(
