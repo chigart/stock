@@ -71,9 +71,37 @@ def test_stream_command_initializes_topics_and_runs_spark(
     monkeypatch.setattr(cli, "initialize_topics", initialize)
     monkeypatch.setattr(cli, "load_spark_settings", lambda: settings)
     monkeypatch.setattr(cli, "run_streaming_application", run)
+    monkeypatch.setattr(cli, "run_stream_process", lambda callback: callback())
 
-    assert cli.main(["stream"]) == 0
+    assert cli.main(["stream", "start"]) == 0
     assert captured == {"admin": admin, "settings": settings}
+
+
+def test_stream_requires_an_explicit_subcommand() -> None:
+    with pytest.raises(SystemExit) as exc_info:
+        cli.main(["stream"])
+
+    assert exc_info.value.code == 2
+
+
+def test_stream_status_reports_process_state(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(cli, "active_stream_pid", lambda: 1234)
+
+    assert cli.main(["stream", "status"]) == 0
+    assert capsys.readouterr().out == (
+        "Spark streaming process is running (PID 1234)\n"
+    )
+
+
+def test_stream_stop_reports_graceful_shutdown(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(cli, "stop_stream_process", lambda: True)
+
+    assert cli.main(["stream", "stop"]) == 0
+    assert capsys.readouterr().out == "Spark streaming stopped gracefully\n"
 
 
 def test_main_reports_topic_initialization_errors(

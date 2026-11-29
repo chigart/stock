@@ -166,6 +166,32 @@ reported as successful processing; the checkpoint permits restart and
 replay. Credentials and sensitive configuration must not be copied into
 payloads, headers, or logs.
 
+### Checkpoint operations
+
+With the default `SPARK_CHECKPOINT_DIR=./data/checkpoints`, checkpoints are
+stored on the local filesystem in
+`./data/checkpoints/kafka/<query-name>`. Each query has its own directory.
+Keep this directory on persistent local storage: stopping the process or
+running `make down` does not remove it. Start the application with the same
+checkpoint directory and query names to resume from saved offsets and state.
+
+Checkpoint deletion is never part of startup, shutdown, or infrastructure
+reset. Delete checkpoints only after stopping the streaming application and
+when intentionally starting fresh or rebuilding state. For the default
+directory, a development reset is:
+
+```bash
+rm -r -- ./data/checkpoints/kafka
+```
+
+If `SPARK_CHECKPOINT_DIR` is customized, first resolve and verify that
+directory, then remove only its `kafka` subdirectory. Deleting checkpoints
+forgets source offsets and stateful deduplication/window state; a subsequent
+start uses `SPARK_KAFKA_STARTING_OFFSETS` and may replay retained input records,
+emit duplicate output, or miss older input that Kafka has already expired.
+Checkpoint deletion does not delete Kafka input or output topics or their
+records. Reset those separately only when explicitly intended.
+
 ## Implementation status
 
 The repository includes explicit Kafka JSON source schemas, canonical topic
@@ -175,7 +201,7 @@ watermark-bounded deduplication for trades, quotes, and bars, per-batch
 throughput, invalid, duplicate, late, duration, and latency metrics,
 watermark-bounded one-minute trade aggregation, reusable Kafka serialization
 and checkpointed sink helpers, and idempotent topic initialization. Run
-`python -m stock_market_platform stream` to start the application. Processed
+`python -m stock_market_platform stream start` to start the application. Processed
 trades, quotes, bars, trade aggregations, and each input stream's dead letters
 run as independent named queries with separate checkpoints. Startup, query,
 batch, termination, checkpoint recovery candidates, and shutdown are logged
@@ -185,4 +211,10 @@ shutdown, including active query statuses, last successful batches, errors,
 and point-in-time Kafka reachability; `SparkStreamingApplication.health_report`
 can be called for an on-demand report. Active unrelated queries continue after
 a query failure. SIGINT and SIGTERM stop active queries and the Spark session
-gracefully.
+gracefully. The CLI provides `stream start`, `stream status`, and `stream stop`.
+It records the foreground process PID in
+`.run/stock-market-platform-stream.pid`; status checks the command line before
+reporting a process, and stop sends SIGTERM and waits up to 30 seconds for
+graceful shutdown. A stale PID file is removed after confirming it does not
+identify the stream process. This process-level status does not report Spark
+query health.

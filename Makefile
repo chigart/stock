@@ -5,8 +5,8 @@ KAFKA_COMPOSE := docker compose --env-file .env -f infrastructure/docker-compose
 .PHONY: help up down status logs logs-kafka logs-clickhouse logs-postgres reset validate \
 	kafka-topics-init kafka-topics-list kafka-topics-describe kafka-produce \
 	kafka-consume ingest-alpaca ingest-alpaca-test ingest-alpaca-dry-run \
-	test-unit test-integration test-ingestion test-spark test-spark-integration \
-	lint spark-setup
+	stream-start stream-status stream-stop test-unit test-integration test-ingestion test-spark \
+	test-spark-integration lint spark-setup
 
 help: ## Show available targets
 	@awk 'BEGIN {FS = ":.*##"} /^[a-zA-Z0-9_-]+:.*##/ {printf "  %-20s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -69,6 +69,15 @@ ingest-alpaca-test: kafka-topics-init ## Ingest Alpaca FAKEPACA test-stream data
 
 ingest-alpaca-dry-run: ## Validate the configured Alpaca stream without Kafka publishing
 	@python -m stock_market_platform ingest alpaca --dry-run
+
+stream-start: ## Start Spark stream processing
+	@python -m stock_market_platform stream start
+
+stream-status: ## Show Spark stream process status
+	@python -m stock_market_platform stream status
+
+stream-stop: ## Gracefully stop Spark stream processing
+	@python -m stock_market_platform stream stop
 
 test-unit: ## Run unit tests
 	@python -m pytest tests/unit -v

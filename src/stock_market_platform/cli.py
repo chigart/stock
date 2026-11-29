@@ -37,6 +37,12 @@ from stock_market_platform.providers.alpaca.normalizer import (
     normalize_alpaca_message,
 )
 from stock_market_platform.spark.application import run_streaming_application
+from stock_market_platform.stream_process import (
+    StreamProcessError,
+    active_stream_pid,
+    run_stream_process,
+    stop_stream_process,
+)
 from stock_market_platform.synthetic import (
     DEFAULT_INSTRUMENTS,
     SyntheticInstrument,
@@ -345,15 +351,55 @@ def _stream() -> int:
         return 1
 
 
+def _start_stream() -> int:
+    try:
+        return run_stream_process(_stream)
+    except (OSError, StreamProcessError) as exc:
+        print(f"Spark streaming process failed: {exc}", file=sys.stderr)
+        return 1
+
+
+def _stream_status() -> int:
+    try:
+        pid = active_stream_pid()
+    except (OSError, StreamProcessError) as exc:
+        print(f"Could not check Spark streaming status: {exc}", file=sys.stderr)
+        return 1
+    if pid is None:
+        print("Spark streaming is not running")
+        return 1
+    print(f"Spark streaming process is running (PID {pid})")
+    return 0
+
+
+def _stop_stream() -> int:
+    try:
+        stopped = stop_stream_process()
+    except (OSError, StreamProcessError) as exc:
+        print(f"Could not stop Spark streaming: {exc}", file=sys.stderr)
+        return 1
+    if not stopped:
+        print("Spark streaming is not running or did not stop in time")
+        return 1
+    print("Spark streaming stopped gracefully")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Stock market platform utilities.")
     commands = parser.add_subparsers(dest="command")
     commands.add_parser(
         "check-kafka", help="check the configured Kafka broker connection"
     )
-    commands.add_parser(
+    stream_parser = commands.add_parser(
         "stream", help="run Spark Structured Streaming market-data processing"
     )
+    stream_commands = stream_parser.add_subparsers(
+        dest="stream_command", required=True
+    )
+    stream_commands.add_parser("start", help="start Spark stream processing")
+    stream_commands.add_parser("status", help="show Spark stream process status")
+    stream_commands.add_parser("stop", help="stop Spark stream processing")
     topics_parser = commands.add_parser("topics", help="manage Kafka topics")
     topics_commands = topics_parser.add_subparsers(dest="topics_command", required=True)
     topics_commands.add_parser("init", help="create and verify required Kafka topics")
@@ -419,7 +465,12 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "ingest":
         return _ingest_alpaca(args)
     if args.command == "stream":
-        return _stream()
+        if args.stream_command == "start":
+            return _start_stream()
+        if args.stream_command == "status":
+            return _stream_status()
+        if args.stream_command == "stop":
+            return _stop_stream()
 
     try:
         settings = load_settings()

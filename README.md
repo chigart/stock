@@ -139,10 +139,11 @@ for configuration settings and resource details.
 After Kafka is running, start the streaming application:
 
 ```bash
-python -m stock_market_platform stream
+make stream-start
 ```
 
-The command initializes and verifies the required Kafka topics before starting
+This is equivalent to `python -m stock_market_platform stream start`. The
+command initializes and verifies the required Kafka topics before starting
 the independent Spark queries for processed trades, quotes, bars, trade
 aggregations, and dead-letter events. Each query has its own checkpoint below
 `SPARK_CHECKPOINT_DIR/kafka`. Send SIGINT or SIGTERM to stop the queries
@@ -151,7 +152,20 @@ preserved and configuration mismatches are reported without changing partition
 counts or deleting data. Structured logs include per-batch throughput, invalid,
 duplicate, and late-record counts, batch duration, and processing latency.
 Startup and shutdown health reports include query status, last successful
-batches, errors, and a point-in-time Kafka connectivity check.
+batches, errors, and a point-in-time Kafka connectivity check. See the
+[checkpoint operations guidance](docs/streaming/architecture.md#checkpoint-operations)
+before resetting local streaming state.
+
+Check or gracefully stop the locally started streaming process with:
+
+```bash
+python -m stock_market_platform stream status
+python -m stock_market_platform stream stop
+```
+
+Equivalent Make targets are `make stream-status` and `make stream-stop`.
+Process status reports whether the CLI process is running; it is not a
+replacement for Spark query or Kafka health monitoring.
 
 ### Alpaca ingestion workflow
 
