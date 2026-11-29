@@ -96,6 +96,15 @@ an operator to replay data for recovery or backfill; replaying does not itself
 correct an already published result. Spark does not guarantee processing of
 arbitrarily late events.
 
+The one-minute aggregation consumes valid, deduplicated trades, uses a UTC
+event-time tumbling window and watermark, and publishes finalized windows in
+append mode. Prices and quantities use decimal precision 18 and scale 10
+during calculation; VWAP and average price are rounded half-up to scale 10.
+Aggregate records are keyed by normalized symbol and use the schema in the
+[streaming event contracts](event-contracts.md). The trade deduplicator retains
+its parsed watermark column for this downstream stateful aggregation; this
+avoids redefining the watermark within the same query.
+
 ## Deduplication
 
 Deduplication is scoped to the source/provider as well as the event identity
@@ -159,6 +168,7 @@ The repository includes explicit Kafka JSON source schemas, canonical topic
 readers, per-event Spark validation and valid/invalid stream separation,
 original-byte-preserving DLQ serialization to `market.dlq`, configurable
 watermark-bounded deduplication for trades, quotes, and bars, per-batch
-watermark and late-row metrics, reusable Kafka serialization and checkpointed
-sink helpers, and idempotent output-topic initialization. Window aggregation
-and a runnable end-to-end streaming application remain future work.
+watermark and late-row metrics, watermark-bounded one-minute trade aggregation,
+reusable Kafka serialization and checkpointed sink helpers, and idempotent
+output-topic initialization. A runnable end-to-end streaming application
+remains future work.

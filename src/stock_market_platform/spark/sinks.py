@@ -17,6 +17,7 @@ def serialize_events_for_kafka(
     *,
     event_column: str = "event",
     symbol_column: str = "symbol",
+    ignore_null_fields: bool = True,
 ) -> DataFrame:
     """Serialize event structs as UTF-8 JSON with a normalized symbol key."""
     from pyspark.sql import functions as F
@@ -31,7 +32,10 @@ def serialize_events_for_kafka(
         F.encode(
             F.to_json(
                 F.col(event_column),
-                options={"ignoreNullFields": "true", "timeZone": "UTC"},
+                options={
+                    "ignoreNullFields": str(ignore_null_fields).lower(),
+                    "timeZone": "UTC",
+                },
             ),
             "UTF-8",
         ).alias("value"),

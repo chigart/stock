@@ -280,6 +280,20 @@ def test_kafka_serializer_rejects_partial_source_lineage(monkeypatch) -> None:
         serialize_events_for_kafka(cast(Any, events))
 
 
+def test_kafka_serializer_can_preserve_null_event_fields(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    functions = _Functions()
+    _install_fake_functions(monkeypatch, functions)
+
+    serialize_events_for_kafka(cast(Any, _EventsFrame()), ignore_null_fields=False)
+
+    assert functions.json_options == {
+        "ignoreNullFields": "false",
+        "timeZone": "UTC",
+    }
+
+
 @pytest.mark.parametrize("query_name", ["", "../bad", "bad/name"])
 def test_checkpoint_location_rejects_unsafe_query_name(query_name: str) -> None:
     with pytest.raises(ValueError, match="safe path component"):

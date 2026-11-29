@@ -70,8 +70,14 @@ def deduplicate_market_events(
     events: DataFrame,
     event_type: MarketEventType,
     settings: SparkSettings,
+    *,
+    preserve_event_time: bool = False,
 ) -> DataFrame:
-    """Deduplicate validated events with state bounded by the event-time watermark."""
+    """Deduplicate events with watermark-bounded state.
+
+    Retain the parsed watermark column when downstream window aggregation needs
+    to reuse it in the same streaming query.
+    """
     from pyspark.sql import functions as F
     from pyspark.sql.types import StructType
 
@@ -130,6 +136,8 @@ def deduplicate_market_events(
     temporary_columns = list(
         dict.fromkeys(("_dedup_event_time", *deduplication_columns))
     )
+    if preserve_event_time:
+        temporary_columns.remove("_dedup_event_time")
     return (
         keyed.withWatermark("_dedup_event_time", settings.watermark_delay)
         .dropDuplicatesWithinWatermark(deduplication_columns)

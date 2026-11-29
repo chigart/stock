@@ -46,18 +46,22 @@ watermark finalizes the window; it is not an update stream.
 | `symbol` | string | Yes | Normalized instrument symbol |
 | `window_start` | string | Yes | Inclusive window start, ISO-8601 UTC |
 | `window_end` | string | Yes | Exclusive window end, ISO-8601 UTC |
-| `trade_count` | integer | Yes | Number of distinct trades in the window |
-| `open` | string | Yes | Price of the earliest trade by event time |
-| `high` | string | Yes | Highest trade price |
-| `low` | string | Yes | Lowest trade price |
-| `close` | string | Yes | Price of the latest trade by event time |
-| `volume` | string | Yes | Sum of distinct trade quantities |
-| `vwap` | string | Yes | Sum(price × quantity) divided by volume |
+| `trade_count` | integer | Yes | Number of deduplicated trades in the window |
+| `total_volume` | string | Yes | Sum of distinct trade quantities |
+| `vwap` | string or null | Yes | Sum(price × quantity) divided by volume; null when volume is zero |
+| `min_price` | string | Yes | Lowest trade price |
+| `max_price` | string | Yes | Highest trade price |
+| `avg_price` | string | Yes | Arithmetic mean of trade prices |
 
 Price and volume values are decimal strings, consistent with the canonical
-event codec. When multiple trades have the same `event_time`, order them by
-`event_id` ascending to choose deterministic open and close values. A window
-with zero volume cannot produce an aggregate.
+event codec. Spark converts prices and quantities to decimal precision 18 and
+scale 10 before calculation, rounding additional fractional digits at the
+input boundary, then serializes results without exponent notation.
+The VWAP and average price are rounded half-up to ten fractional digits. If a
+valid canonical decimal cannot be represented in that arithmetic precision,
+the query fails rather than silently excluding it. A zero-volume group has a
+null VWAP to represent the undefined quotient; valid trade events normally
+have positive quantities.
 
 Example:
 
@@ -70,18 +74,13 @@ Example:
   "window_start": "2026-01-02T15:30:00Z",
   "window_end": "2026-01-02T15:31:00Z",
   "trade_count": 4,
-  "open": "243.85",
-  "high": "244.00",
-  "low": "243.80",
-  "close": "243.95",
-  "volume": "15",
-  "vwap": "243.9166666667"
+  "total_volume": "15.0000000000",
+  "vwap": "243.9166666667",
+  "min_price": "243.8000000000",
+  "max_price": "244.0000000000",
+  "avg_price": "243.9000000000"
 }
 ```
-
-The `vwap` output uses a fixed decimal scale of 10 digits after the decimal
-point, rounding half-up; other decimal output fields retain their source or
-Spark decimal precision and serialize without exponent notation.
 
 ## Dead-letter event
 

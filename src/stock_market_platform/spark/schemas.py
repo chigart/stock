@@ -75,3 +75,31 @@ def market_event_schema(event_type: MarketEventType) -> StructType:
 
     fields.append(StructField("_corrupt_record", StringType(), True))
     return StructType(fields)
+
+
+def trade_aggregation_schema() -> StructType:
+    """Return the stable JSON schema for finalized one-minute trade aggregates."""
+    from pyspark.sql.types import (
+        IntegerType,
+        LongType,
+        StringType,
+        StructField,
+        StructType,
+    )
+
+    return StructType(
+        [
+            StructField("event_type", StringType(), False),
+            StructField("schema_version", IntegerType(), False),
+            StructField("aggregation_id", StringType(), False),
+            StructField("symbol", StringType(), False),
+            StructField("window_start", StringType(), False),
+            StructField("window_end", StringType(), False),
+            StructField("trade_count", LongType(), False),
+            StructField("total_volume", StringType(), False),
+            StructField("vwap", StringType(), True),
+            StructField("min_price", StringType(), False),
+            StructField("max_price", StringType(), False),
+            StructField("avg_price", StringType(), False),
+        ]
+    )
