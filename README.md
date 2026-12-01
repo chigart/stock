@@ -149,9 +149,12 @@ make stream-start
 This is equivalent to `python -m stock_market_platform stream start`. The
 command initializes and verifies the required Kafka topics before starting
 the independent Spark queries for processed trades, quotes, bars, trade
-aggregations, and dead-letter events. Each query has its own checkpoint below
-`SPARK_CHECKPOINT_DIR/kafka`. Send SIGINT or SIGTERM to stop the queries
-gracefully. Topic initialization is safe to repeat: existing topics are
+aggregations, dead-letter events, and ClickHouse persistence. The ClickHouse
+schema must already be initialized and the application credentials must be
+configured in `.env`. Kafka and ClickHouse queries use separate checkpoints
+below `SPARK_CHECKPOINT_DIR/kafka` and `SPARK_CHECKPOINT_DIR/clickhouse`.
+Send SIGINT or SIGTERM to stop the queries gracefully. Topic initialization is
+safe to repeat: existing topics are
 preserved and configuration mismatches are reported without changing partition
 counts or deleting data. Structured logs include per-batch throughput, invalid,
 duplicate, and late-record counts, batch duration, and processing latency.

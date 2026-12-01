@@ -6,7 +6,7 @@ from typing import Any, cast
 import pytest
 from confluent_kafka import KafkaException
 
-from stock_market_platform.config import SparkSettings
+from stock_market_platform.config import ClickHouseSettings, SparkSettings
 from stock_market_platform.spark import application
 from stock_market_platform.spark.schemas import MarketEventType
 
@@ -54,9 +54,16 @@ def _patch_query_starters(monkeypatch, calls: list[str]) -> None:
         calls.append("trade-1m-aggregation")
         return _Query()
 
+    def start_clickhouse(
+        _spark, _settings, _clickhouse_settings, _dataset, query_name: str
+    ) -> _Query:
+        calls.append(query_name)
+        return _Query()
+
     monkeypatch.setattr(application, "_start_processed_query", start_processed)
     monkeypatch.setattr(application, "_start_dead_letter_query", start_dead_letter)
     monkeypatch.setattr(application, "_start_aggregation_query", start_aggregation)
+    monkeypatch.setattr(application, "_start_clickhouse_query", start_clickhouse)
 
 
 def test_starts_each_market_query_independently(monkeypatch) -> None:
@@ -65,6 +72,7 @@ def test_starts_each_market_query_independently(monkeypatch) -> None:
     runner = application.SparkStreamingApplication(
         cast(Any, _Spark()),
         SparkSettings(checkpoint_dir=Path("/tmp/checkpoints")),
+        ClickHouseSettings(password="test-password"),
     )
 
     runner._start_queries()
@@ -74,6 +82,10 @@ def test_starts_each_market_query_independently(monkeypatch) -> None:
         "processed-quote",
         "processed-bar",
         "trade-1m-aggregation",
+        "clickhouse-trades",
+        "clickhouse-quotes",
+        "clickhouse-bars",
+        "clickhouse-trade-aggregates-1m",
         "dead-letter-trade",
         "dead-letter-quote",
         "dead-letter-bar",
@@ -83,6 +95,10 @@ def test_starts_each_market_query_independently(monkeypatch) -> None:
         "processed-quotes",
         "processed-bars",
         "trade-1m-aggregation",
+        "clickhouse-trades",
+        "clickhouse-quotes",
+        "clickhouse-bars",
+        "clickhouse-trade-aggregates-1m",
         "dead-letter-trades",
         "dead-letter-quotes",
         "dead-letter-bars",
@@ -101,12 +117,14 @@ def test_startup_failure_does_not_prevent_other_queries(monkeypatch) -> None:
 
     monkeypatch.setattr(application, "_start_processed_query", fail_trade)
     runner = application.SparkStreamingApplication(
-        cast(Any, _Spark()), SparkSettings()
+        cast(Any, _Spark()),
+        SparkSettings(),
+        ClickHouseSettings(password="test-password"),
     )
 
     runner._start_queries()
 
-    assert len(calls) == 6
+    assert len(calls) == 10
     assert runner.query_statuses["processed-trades"] == "failed"
     assert runner.query_statuses["processed-quotes"] == "active"
     assert runner.query_statuses["processed-bars"] == "active"
@@ -122,7 +140,9 @@ def test_health_report_includes_query_progress_errors_and_kafka_status(
 
     monkeypatch.setattr(application, "get_broker_metadata", fail_health_check)
     runner = application.SparkStreamingApplication(
-        cast(Any, _Spark()), SparkSettings()
+        cast(Any, _Spark()),
+        SparkSettings(),
+        ClickHouseSettings(password="test-password"),
     )
     runner._start_queries()
     runner._record_failure("processed-trades", RuntimeError("Kafka broker unavailable"))
@@ -151,7 +171,9 @@ def test_query_failure_is_reported_as_a_kafka_publish_error(
 
     monkeypatch.setattr(application, "get_broker_metadata", lambda _settings: None)
     runner = application.SparkStreamingApplication(
-        cast(Any, _Spark()), SparkSettings()
+        cast(Any, _Spark()),
+        SparkSettings(),
+        ClickHouseSettings(password="test-password"),
     )
     query = FailedQuery()
     query.isActive = False
@@ -172,7 +194,11 @@ def test_run_stops_spark_and_queries_and_restores_signal_handlers(
 ) -> None:
     _patch_query_starters(monkeypatch, [])
     spark = _Spark()
-    runner = application.SparkStreamingApplication(cast(Any, spark), SparkSettings())
+    runner = application.SparkStreamingApplication(
+        cast(Any, spark),
+        SparkSettings(),
+        ClickHouseSettings(password="test-password"),
+    )
     installed_handlers = {}
     restored_handlers = []
 

@@ -5,32 +5,51 @@ import time
 from collections.abc import Iterator
 from datetime import datetime, timezone
 from decimal import ROUND_HALF_UP, Decimal
-from uuid import NAMESPACE_URL, uuid5
+from uuid import NAMESPACE_URL, uuid4, uuid5
 
 import pytest
 
 pytest.importorskip("pyspark")
 
 from confluent_kafka import Consumer, Producer
-from pyspark.sql import SparkSession
+from pyspark.sql import DataFrame, SparkSession
 
-from stock_market_platform.config import KafkaSettings, SparkSettings
+from stock_market_platform.clickhouse.client import ClickHouseClient
+from stock_market_platform.config import (
+    ClickHouseSettings,
+    KafkaSettings,
+    SparkSettings,
+)
 from stock_market_platform.events import serialize_event
 from stock_market_platform.kafka.admin import KafkaAdmin
+from stock_market_platform.spark import sources as spark_sources
 from stock_market_platform.spark.aggregation import aggregate_trades
+from stock_market_platform.spark.clickhouse_sink import (
+    ClickHouseDataset,
+    write_clickhouse_stream,
+)
 from stock_market_platform.spark.deduplication import deduplicate_market_events
 from stock_market_platform.spark.quality import (
     serialize_dead_letters_for_kafka,
     validate_market_events,
 )
+from stock_market_platform.spark.schemas import MarketEventType
 from stock_market_platform.spark.session import create_spark_session
 from stock_market_platform.spark.sinks import (
     serialize_events_for_kafka,
     write_kafka_stream,
 )
-from stock_market_platform.spark.sources import TOPIC_EVENT_TYPES, read_market_topic
+from stock_market_platform.spark.sources import (
+    TOPIC_EVENT_TYPES,
+    read_market_topic,
+    read_processed_market_topic,
+    read_trade_aggregation_topic,
+)
 from stock_market_platform.synthetic import SyntheticMarketDataGenerator
-from tests.infrastructure.availability import require_any_tcp_endpoint
+from tests.infrastructure.availability import (
+    require_any_tcp_endpoint,
+    require_tcp_service,
+)
 from tests.infrastructure.config import IntegrationSettings
 
 pytestmark = pytest.mark.integration
@@ -191,6 +210,181 @@ def test_kafka_spark_processing_dlq_aggregation_and_checkpoint_recovery(
     assert aggregate_events[0]["trade_count"] == 2
     assert aggregate_events[0]["total_volume"] == f"{expected_volume:.10f}"
     assert aggregate_events[0]["vwap"] == f"{expected_vwap:.10f}"
+
+
+def test_spark_persists_processed_kafka_datasets_to_clickhouse(
+    monkeypatch: pytest.MonkeyPatch,
+    kafka_settings: KafkaSettings,
+    integration_settings: IntegrationSettings,
+    temporary_topics: tuple[str, ...],
+    spark_settings: SparkSettings,
+    spark: SparkSession,
+) -> None:
+    require_any_tcp_endpoint(
+        "Kafka", integration_settings.kafka_bootstrap_servers
+    )
+    require_tcp_service(
+        "ClickHouse",
+        integration_settings.clickhouse_host,
+        integration_settings.clickhouse_port,
+    )
+    topics = temporary_topics
+    admin = KafkaAdmin(kafka_settings)
+    for topic in topics:
+        assert admin.create_topic(topic, partitions=1, replication_factor=1, config={})
+
+    monkeypatch.setattr(
+        spark_sources,
+        "_PROCESSED_TOPICS",
+        {"trade": topics[0], "quote": topics[1], "bar": topics[2]},
+    )
+    clickhouse_settings = ClickHouseSettings(
+        host=integration_settings.clickhouse_host,
+        http_port=integration_settings.clickhouse_port,
+        database=integration_settings.clickhouse_database,
+        username=integration_settings.clickhouse_user,
+        password=integration_settings.clickhouse_password,
+        insert_batch_size=1,
+    )
+    client = ClickHouseClient(clickhouse_settings)
+    client.initialize_schema()
+    queries = []
+    event_datasets: tuple[tuple[MarketEventType, ClickHouseDataset], ...] = (
+        ("trade", "trade"),
+        ("quote", "quote"),
+        ("bar", "bar"),
+    )
+    dataset_streams: list[tuple[DataFrame, ClickHouseDataset, str]] = [
+        (
+            read_processed_market_topic(spark, spark_settings, event_type),
+            dataset,
+            f"integration-clickhouse-{dataset}",
+        )
+        for event_type, dataset in event_datasets
+    ]
+    dataset_streams.append(
+        (
+            read_trade_aggregation_topic(spark, spark_settings, topics[3]),
+            "trade_aggregate",
+            "integration-clickhouse-trade-aggregate",
+        )
+    )
+
+    trade_event_id = str(uuid4())
+    quote_event_id = str(uuid4())
+    bar_event_id = str(uuid4())
+    aggregation_id = f"TESTAGG|{uuid4()}"
+    events = [
+        {
+            "event_id": trade_event_id,
+            "event_type": "trade",
+            "schema_version": 2,
+            "source": "synthetic",
+            "event_time": "2026-01-02T20:30:10.123456Z",
+            "symbol": "TESTTRADE",
+            "trade_id": "integration-trade",
+            "price": "10.1234567890",
+            "quantity": "2.5000000000",
+            "exchange": "D",
+        },
+        {
+            "event_id": quote_event_id,
+            "event_type": "quote",
+            "schema_version": 2,
+            "source": "synthetic",
+            "event_time": "2026-01-02T20:30:11.123456Z",
+            "symbol": "TESTQUOTE",
+            "bid_price": "10.0000000000",
+            "ask_price": "11.0000000000",
+            "bid_size": "2.0000000000",
+            "ask_size": "3.0000000000",
+            "bid_exchange": "D",
+            "ask_exchange": "Q",
+        },
+        {
+            "event_id": bar_event_id,
+            "event_type": "bar",
+            "schema_version": 2,
+            "source": "synthetic",
+            "event_time": "2026-01-02T20:31:00Z",
+            "symbol": "TESTBAR",
+            "interval": "1m",
+            "window_start": "2026-01-02T20:30:00Z",
+            "window_end": "2026-01-02T20:31:00Z",
+            "open": "10.0000000000",
+            "high": "11.0000000000",
+            "low": "9.0000000000",
+            "close": "10.5000000000",
+            "volume": "50.0000000000",
+            "trade_count": 5,
+        },
+        {
+            "event_type": "trade_1m",
+            "schema_version": 1,
+            "aggregation_id": aggregation_id,
+            "symbol": "TESTAGG",
+            "window_start": "2026-01-02T20:30:00Z",
+            "window_end": "2026-01-02T20:31:00Z",
+            "trade_count": 2,
+            "total_volume": "3.0000000000",
+            "vwap": "10.5000000000",
+            "min_price": "10.0000000000",
+            "max_price": "11.0000000000",
+            "avg_price": "10.5000000000",
+        },
+    ]
+
+    try:
+        for stream, dataset, query_name in dataset_streams:
+            queries.append(
+                write_clickhouse_stream(
+                    stream,
+                    spark_settings,
+                    clickhouse_settings,
+                    dataset=dataset,
+                    query_name=query_name,
+                )
+            )
+        for topic, event in zip(topics, events, strict=True):
+            _produce(kafka_settings, topic, [json.dumps(event).encode("utf-8")])
+        for query in queries:
+            query.processAllAvailable()
+
+        trade_result = client.query(
+            f"SELECT price, quantity, event_time FROM "
+            f"{integration_settings.clickhouse_database}.market_trades "
+            f"WHERE event_id = toUUID('{trade_event_id}')"
+        ).result_set
+        quote_result = client.query(
+            f"SELECT bid_price, ask_size FROM "
+            f"{integration_settings.clickhouse_database}.market_quotes "
+            f"WHERE event_id = toUUID('{quote_event_id}')"
+        ).result_set
+        bar_result = client.query(
+            f"SELECT close, volume FROM "
+            f"{integration_settings.clickhouse_database}.market_bars "
+            f"WHERE event_id = toUUID('{bar_event_id}')"
+        ).result_set
+        aggregate_result = client.query(
+            f"SELECT trade_count, total_volume, vwap FROM "
+            f"{integration_settings.clickhouse_database}.trade_aggregates_1m "
+            f"WHERE aggregation_id = '{aggregation_id}'"
+        ).result_set
+    finally:
+        for query in queries:
+            query.stop()
+        client.close()
+
+    assert trade_result[0][0] == Decimal("10.1234567890")
+    assert trade_result[0][1] == Decimal("2.5000000000")
+    event_time = trade_result[0][2]
+    assert isinstance(event_time, datetime)
+    assert event_time.microsecond == 123456
+    assert quote_result == [(Decimal("10.0000000000"), Decimal("3.0000000000"))]
+    assert bar_result == [(Decimal("10.5000000000"), Decimal("50.0000000000"))]
+    assert aggregate_result == [
+        (2, Decimal("3.0000000000"), Decimal("10.5000000000"))
+    ]
 
 
 def _trade(

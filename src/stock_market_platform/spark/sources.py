@@ -1,18 +1,77 @@
-"""Kafka Structured Streaming sources for canonical market topics."""
+"""Kafka Structured Streaming sources for market event topics."""
+
+from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
 from stock_market_platform.config import SparkSettings
-from stock_market_platform.spark.schemas import MarketEventType, market_event_schema
+from stock_market_platform.spark.schemas import (
+    MarketEventType,
+    market_event_schema,
+    trade_aggregation_schema,
+)
 
 if TYPE_CHECKING:
     from pyspark.sql import DataFrame, SparkSession
+    from pyspark.sql.types import StructType
 
 TOPIC_EVENT_TYPES: dict[str, MarketEventType] = {
     "market.trades": "trade",
     "market.quotes": "quote",
     "market.bars": "bar",
 }
+_PROCESSED_TOPICS: dict[MarketEventType, str] = {
+    "trade": "market.processed.trades",
+    "quote": "market.processed.quotes",
+    "bar": "market.processed.bars",
+}
+
+
+def _read_event_topic(
+    spark: SparkSession,
+    settings: SparkSettings,
+    topic: str,
+    schema: StructType,
+) -> DataFrame:
+    from pyspark.sql import functions as F
+
+    source = (
+        spark.readStream.format("kafka")
+        .option("kafka.bootstrap.servers", settings.kafka_bootstrap_servers)
+        .option("subscribe", topic)
+        .option("startingOffsets", settings.kafka_starting_offsets)
+        .option("failOnDataLoss", "true")
+        .load()
+    )
+    return source.select(
+        F.from_json(F.col("value").cast("string"), schema).alias("event")
+    )
+
+
+def read_processed_market_topic(
+    spark: SparkSession,
+    settings: SparkSettings,
+    event_type: MarketEventType,
+) -> DataFrame:
+    """Read processed canonical events for persistence without reprocessing them."""
+    topic = _PROCESSED_TOPICS[event_type]
+    return _read_event_topic(
+        spark, settings, topic, market_event_schema(event_type)
+    )
+
+
+def read_trade_aggregation_topic(
+    spark: SparkSession,
+    settings: SparkSettings,
+    topic: str = "market.analytics.trade_1m",
+) -> DataFrame:
+    """Read finalized one-minute aggregates from their existing Kafka topic."""
+    return _read_event_topic(
+        spark,
+        settings,
+        topic,
+        trade_aggregation_schema(),
+    )
 
 
 def read_market_topic(

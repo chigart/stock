@@ -216,5 +216,3 @@ Verify:
 Report implemented functionality, files changed, tests executed, results and known limitations.
 
 ---
-
-Start with **Task 1 — ClickHouse Schema & Client**. Inspect the existing architecture and implement only this task before proceeding to the next.

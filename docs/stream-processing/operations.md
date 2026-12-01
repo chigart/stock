@@ -40,6 +40,28 @@ Relevant settings:
 | `SPARK_KAFKA_STARTING_OFFSETS` | `earliest` | New-query initial Kafka offsets |
 | `STREAMING_WATERMARK_DELAY` | `2 minutes` | Event-time state horizon |
 | `STREAMING_TRIGGER_INTERVAL` | `10 seconds` | Processing trigger interval |
+| `CLICKHOUSE_INSERT_BATCH_SIZE` | `1000` | Maximum rows sent in one ClickHouse insert |
+
+Initialize the ClickHouse schema before starting the streaming application.
+Set `CLICKHOUSE_HOST`, `CLICKHOUSE_HTTP_PORT`, `CLICKHOUSE_DATABASE`,
+`CLICKHOUSE_APP_USER`, and `CLICKHOUSE_APP_PASSWORD` in `.env`; ClickHouse
+continues to run in Compose while Spark connects from the host.
+
+Run the existing versioned, idempotent schema initializer from the repository
+root:
+
+```bash
+python - <<'PY'
+from stock_market_platform.clickhouse.client import ClickHouseClient
+from stock_market_platform.config import load_clickhouse_settings
+
+client = ClickHouseClient(load_clickhouse_settings())
+try:
+    client.initialize_schema()
+finally:
+    client.close()
+PY
+```
 
 Start Kafka and initialize required topics, then start the application:
 
@@ -56,8 +78,11 @@ failures, batch metrics, watermarks, and startup/shutdown health reports.
 
 ## Checkpoints and recovery
 
-Each query stores offsets and state under
-`SPARK_CHECKPOINT_DIR/kafka/<query-name>`. The query names are
+Kafka queries store offsets and state under
+`SPARK_CHECKPOINT_DIR/kafka/<query-name>`. ClickHouse sink queries use the
+separate root `SPARK_CHECKPOINT_DIR/clickhouse/<query-name>`. Their names are
+`clickhouse-trades`, `clickhouse-quotes`, `clickhouse-bars`, and
+`clickhouse-trade-aggregates-1m`; the Kafka query names are
 `processed-trades`, `processed-quotes`, `processed-bars`,
 `trade-1m-aggregation`, and `dead-letter-trades`, `dead-letter-quotes`, and
 `dead-letter-bars`. Keep this local directory across restarts and use the same
@@ -78,7 +103,10 @@ before removing it. Deletion forgets source offsets and stateful deduplication
 and aggregation state. A subsequent start can replay retained Kafka records,
 emit duplicate output, or miss records that Kafka has already expired. It
 does not delete Kafka topic data. Spark/Kafka delivery is at-least-once, not
-exactly-once; see [architecture](architecture.md#delivery-and-limitations).
+exactly-once. ClickHouse inserts are not atomic with Spark checkpoint commits,
+so replay can create duplicate rows; keep ClickHouse checkpoints across
+restarts. This task does not add retries or duplicate reconciliation. See
+[architecture](architecture.md#delivery-and-limitations).
 
 ## Testing
 
@@ -93,10 +121,12 @@ make test-spark-integration
 
 The integration test publishes deterministic synthetic trades, checks
 processed events, DLQ routing and aggregate calculations, then restarts a
-query with its checkpoint and verifies processing resumes. The full project
-suite is `python -m pytest`; it excludes opt-in external-provider tests by
-default. `make test-integration` runs tests that require the configured local
-services. No Alpaca credentials are needed for Spark tests.
+query with its checkpoint and verifies processing resumes. Unit tests cover
+ClickHouse event mapping, precision-preserving conversions, empty batches, and
+bounded inserts. The full project suite is `python -m pytest`; it excludes
+opt-in external-provider tests by default. `make test-integration` runs tests
+that require the configured local services. No Alpaca credentials are needed
+for Spark tests.
 
 ## Troubleshooting
 

@@ -32,6 +32,12 @@ Alpaca / synthetic generator
            ├── market.processed.bars
            ├── market.analytics.trade_1m
            └── market.dlq
+                     │
+                     ├── processed trades, quotes, bars
+                     └── one-minute aggregates
+                               │
+                               ▼
+                       ClickHouse batch sinks
 ```
 
 The analytics aggregation reads canonical trades directly, using the same
@@ -40,6 +46,14 @@ output topic. Each processed-event query, trade-aggregation query, and
 event-type-specific DLQ query runs independently with its own checkpoint.
 Failures are reported per query and do not automatically stop unrelated
 queries.
+
+Separate ClickHouse queries consume the processed trade, quote, and bar topics
+and finalized aggregate topic. Their `foreachBatch` sinks explicitly map event
+fields and insert bounded row chunks into `market_trades`, `market_quotes`,
+`market_bars`, and `trade_aggregates_1m`. Decimal strings become Python
+`Decimal` values and timezone-aware timestamps are normalized to UTC without
+passing through floating point. A null `conditions` value is stored as an empty
+array to match the ClickHouse `Array(String)` column.
 
 | Topic | Role |
 |---|---|
@@ -66,9 +80,16 @@ Downstream consumers should handle duplicate outputs. Watermark-bounded
 deduplication is not permanent global uniqueness, and records behind an
 advanced watermark may be dropped rather than sent to the DLQ.
 
+ClickHouse sinks use independent persistent checkpoints and are not
+transactional with Kafka or Spark progress. A batch retry or recovery can
+insert duplicate rows because the tables use `MergeTree`; this integration
+does not claim exactly-once writes or perform ClickHouse deduplication. Sink
+errors propagate to the corresponding Spark query and are reported by the
+application. ClickHouse retry policy and duplicate reconciliation are not
+implemented in Task 2.
+
 This local single-broker pipeline has no broker redundancy. It does not provide
-historical batch processing, revision-aware bar reconciliation, or ClickHouse
-integration. ClickHouse remains a future milestone.
+historical batch processing or revision-aware bar reconciliation.
 
 See [schemas](schemas.md), [data quality](data-quality.md),
 [event time](event-time.md), and [operations](operations.md) for details.

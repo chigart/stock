@@ -57,6 +57,7 @@ def test_clickhouse_settings_load_from_environment_and_hide_password() -> None:
             "CLICKHOUSE_DATABASE": "market_data",
             "CLICKHOUSE_APP_USER": "analytics",
             "CLICKHOUSE_APP_PASSWORD": password,
+            "CLICKHOUSE_INSERT_BATCH_SIZE": "250",
         }
     )
 
@@ -64,7 +65,13 @@ def test_clickhouse_settings_load_from_environment_and_hide_password() -> None:
     assert settings.http_port == 18123
     assert settings.database == "market_data"
     assert settings.username == "analytics"
+    assert settings.insert_batch_size == 250
     assert password not in repr(settings)
+
+
+def test_clickhouse_settings_reject_nonpositive_insert_batch_size() -> None:
+    with pytest.raises(ValidationError):
+        ClickHouseSettings(password="test-password", insert_batch_size=0)
 
 
 def test_clickhouse_settings_reject_invalid_database_identifier() -> None:

@@ -2,9 +2,12 @@ from __future__ import annotations
 
 import importlib
 from pathlib import Path
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
+
+if TYPE_CHECKING:
+    from pyspark.sql.types import StructType
 
 from stock_market_platform.config import SparkSettings
 from stock_market_platform.spark.schemas import market_event_schema
@@ -13,7 +16,11 @@ from stock_market_platform.spark.sinks import (
     serialize_events_for_kafka,
     write_kafka_stream,
 )
-from stock_market_platform.spark.sources import read_market_topic
+from stock_market_platform.spark.sources import (
+    read_market_topic,
+    read_processed_market_topic,
+    read_trade_aggregation_topic,
+)
 
 
 def _install_fake_functions(monkeypatch, functions: _Functions) -> None:
@@ -66,14 +73,16 @@ class _Expression:
 class _Functions:
     def __init__(self) -> None:
         self.json_options: dict[str, str] | None = None
-        self.schema = None
+        self.schema: StructType | None = None
         self.columns: list[str] = []
 
     def col(self, name: str) -> _Expression:
         self.columns.append(name)
         return _Expression(name)
 
-    def from_json(self, value, schema, options):
+    def from_json(
+        self, value: _Expression, schema: StructType, options=None
+    ) -> _Expression:
         self.schema = schema
         self.json_options = options
         return _Expression(f"from_json({value.value})")
@@ -237,6 +246,51 @@ def test_read_market_topic_uses_offsets_and_retains_malformed_records(
 def test_read_market_topic_rejects_noncanonical_topic() -> None:
     with pytest.raises(ValueError, match="Unsupported market input topic"):
         read_market_topic(cast(Any, None), SparkSettings(), "market.raw.alpaca")
+
+
+def test_read_processed_market_topic_parses_existing_processed_stream(
+    monkeypatch,
+) -> None:
+    functions = _Functions()
+    _install_fake_functions(monkeypatch, functions)
+    frame = _SourceFrame()
+    reader = _Reader(frame)
+
+    result = read_processed_market_topic(
+        cast(Any, _Spark(reader)), SparkSettings(), "trade"
+    )
+
+    assert result is frame
+    assert reader.options["subscribe"] == "market.processed.trades"
+    assert reader.options["startingOffsets"] == "earliest"
+    assert reader.options["failOnDataLoss"] == "true"
+    assert [column.alias_name for column in frame.selected] == ["event"]
+
+
+def test_read_trade_aggregation_topic_uses_aggregate_schema(monkeypatch) -> None:
+    functions = _Functions()
+    _install_fake_functions(monkeypatch, functions)
+    frame = _SourceFrame()
+    reader = _Reader(frame)
+
+    read_trade_aggregation_topic(cast(Any, _Spark(reader)), SparkSettings())
+
+    assert reader.options["subscribe"] == "market.analytics.trade_1m"
+    assert functions.schema is not None
+    assert functions.schema.fieldNames() == [
+        "event_type",
+        "schema_version",
+        "aggregation_id",
+        "symbol",
+        "window_start",
+        "window_end",
+        "trade_count",
+        "total_volume",
+        "vwap",
+        "min_price",
+        "max_price",
+        "avg_price",
+    ]
 
 
 def test_kafka_sink_serializes_event_and_uses_dedicated_checkpoint(monkeypatch) -> None:

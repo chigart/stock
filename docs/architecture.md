@@ -81,13 +81,21 @@ Spark Structured Streaming
  ├── Kafka processed-event topics
  ├── Kafka dead-letter topic
  └── Kafka one-minute trade analytics
+          │
+          ├── market.processed.trades / quotes / bars
+          └── market.analytics.trade_1m
+                    │
+                    ▼
+             ClickHouse tables
 ```
 
 Trade analytics are computed from the validated, deduplicated canonical trade
 stream, independently of the processed-event output topic. ClickHouse
-now has an idempotently initialized, versioned schema for processed trades,
-quotes, bars, and one-minute trade aggregates. Spark persistence to those
-tables remains a later milestone.
+has an idempotently initialized, versioned schema for processed trades,
+quotes, bars, and one-minute trade aggregates. Independent Spark streaming
+queries consume the existing processed Kafka topics and persist those four
+datasets to ClickHouse in bounded batches. Spark runs locally; ClickHouse
+remains containerized. Each ClickHouse query has its own persistent checkpoint.
 
 See the [ingestion architecture](ingestion/architecture.md) for provider
 responsibilities and topic flow, and [market-data limitations](ingestion/data-limitations.md)

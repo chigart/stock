@@ -13,12 +13,18 @@ from typing import TYPE_CHECKING, TypedDict
 from confluent_kafka import KafkaException
 
 from stock_market_platform.config import (
+    ClickHouseSettings,
     KafkaSettings,
     SparkSettings,
+    load_clickhouse_settings,
     load_spark_settings,
 )
 from stock_market_platform.kafka.admin import get_broker_metadata
 from stock_market_platform.spark.aggregation import write_trade_aggregation_stream
+from stock_market_platform.spark.clickhouse_sink import (
+    ClickHouseDataset,
+    write_clickhouse_stream,
+)
 from stock_market_platform.spark.deduplication import deduplicate_market_events
 from stock_market_platform.spark.metrics import observe_record_count
 from stock_market_platform.spark.quality import (
@@ -32,7 +38,11 @@ from stock_market_platform.spark.sinks import (
     serialize_events_for_kafka,
     write_kafka_stream,
 )
-from stock_market_platform.spark.sources import read_market_topic
+from stock_market_platform.spark.sources import (
+    read_market_topic,
+    read_processed_market_topic,
+    read_trade_aggregation_topic,
+)
 
 if TYPE_CHECKING:
     from pyspark.sql import SparkSession
@@ -46,6 +56,14 @@ _EVENT_TOPICS = {
     "bar": ("market.bars", "market.processed.bars"),
 }
 _EVENT_TYPES: tuple[MarketEventType, ...] = ("trade", "quote", "bar")
+_CLICKHOUSE_QUERY_DATASETS: tuple[
+    tuple[str, ClickHouseDataset], ...
+] = (
+    ("clickhouse-trades", "trade"),
+    ("clickhouse-quotes", "quote"),
+    ("clickhouse-bars", "bar"),
+    ("clickhouse-trade-aggregates-1m", "trade_aggregate"),
+)
 _SHUTDOWN_TIMEOUT_SECONDS = 30
 SignalHandler = (
     signal.Handlers | Callable[[int, FrameType | None], object] | int | None
@@ -121,12 +139,38 @@ def _start_aggregation_query(
     return write_trade_aggregation_stream(deduplicated, settings)
 
 
+def _start_clickhouse_query(
+    spark: SparkSession,
+    settings: SparkSettings,
+    clickhouse_settings: ClickHouseSettings,
+    dataset: ClickHouseDataset,
+    query_name: str,
+) -> StreamingQuery:
+    if dataset == "trade_aggregate":
+        events = read_trade_aggregation_topic(spark, settings)
+    else:
+        events = read_processed_market_topic(spark, settings, dataset)
+    return write_clickhouse_stream(
+        events,
+        settings,
+        clickhouse_settings,
+        dataset=dataset,
+        query_name=query_name,
+    )
+
+
 class SparkStreamingApplication:
     """Start, monitor, and gracefully stop the independent Spark queries."""
 
-    def __init__(self, spark: SparkSession, settings: SparkSettings) -> None:
+    def __init__(
+        self,
+        spark: SparkSession,
+        settings: SparkSettings,
+        clickhouse_settings: ClickHouseSettings,
+    ) -> None:
         self._spark = spark
         self._settings = settings
+        self._clickhouse_settings = clickhouse_settings
         self._stop_requested = Event()
         self._queries: dict[str, StreamingQuery] = {}
         self._failures: dict[str, Exception] = {}
@@ -160,6 +204,19 @@ class SparkStreamingApplication:
                 "trade-1m-aggregation",
                 lambda: _start_aggregation_query(self._spark, self._settings),
             )
+        )
+        starters.extend(
+            (
+                query_name,
+                lambda dataset=dataset, query_name=query_name: _start_clickhouse_query(
+                    self._spark,
+                    self._settings,
+                    self._clickhouse_settings,
+                    dataset,
+                    query_name,
+                ),
+            )
+            for query_name, dataset in _CLICKHOUSE_QUERY_DATASETS
         )
         for event_type in _EVENT_TYPES:
             starters.append(
@@ -370,5 +427,10 @@ class SparkStreamingApplication:
 def run_streaming_application(settings: SparkSettings | None = None) -> int:
     """Create the configured Spark session and run all market streams."""
     spark_settings = settings or load_spark_settings()
+    clickhouse_settings = load_clickhouse_settings()
     spark = create_spark_session(spark_settings)
-    return SparkStreamingApplication(spark, spark_settings).run()
+    return SparkStreamingApplication(
+        spark,
+        spark_settings,
+        clickhouse_settings,
+    ).run()
