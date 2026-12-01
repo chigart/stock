@@ -16,9 +16,9 @@ Host tools and integration tests
 
 - **Kafka** is the event-streaming broker. It is configured in single-node
   KRaft mode and persists broker data in a named volume.
-- **ClickHouse** is the analytical database for future market-data
-  aggregations and query workloads. Its application account is restricted to
-  the configured database.
+- **ClickHouse** stores processed market events and one-minute trade
+  aggregations for local analytical queries. Its application account is
+  restricted to the configured database.
 - **PostgreSQL** is the transactional relational database for future
   application and simulator state. Its application role is a non-superuser
   limited to the configured database and its `public` schema.
@@ -87,6 +87,10 @@ Spark Structured Streaming
                     │
                     ▼
              ClickHouse tables
+                    │
+                    ▼
+      Duplicate-aware analytical SQL
+       docs/analytics/queries/*.sql
 ```
 
 Trade analytics are computed from the validated, deduplicated canonical trade
@@ -126,10 +130,12 @@ The intended pipeline is to ingest market events, preserve and publish them
 through Kafka, process streaming or historical batches, and persist derived
 analytical datasets for querying. The local streaming architecture and its
 event contracts are documented, and Kafka source/sink, data-quality routing,
-and one-minute trade aggregation helpers are implemented. Orchestration and
-downstream storage are not implemented. Raw source data should be retained where
-practical so processing can be replayed and historical backfills can be
-reproduced.
+one-minute trade aggregation, and ClickHouse persistence are implemented. The
+ClickHouse `MergeTree` tables are append-only; query examples deduplicate
+replayed inserts by stable event or aggregation IDs. Orchestration and
+historical batch processing are not implemented. Raw source data should be
+retained where practical so processing can be replayed and historical backfills
+can be reproduced.
 
 PostgreSQL and ClickHouse have separate responsibilities: PostgreSQL is
 reserved for transactional application state, while ClickHouse is intended

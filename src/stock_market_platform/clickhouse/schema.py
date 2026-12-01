@@ -18,7 +18,11 @@ class QueryResult(Protocol):
 class ClickHouseConnection(Protocol):
     def command(self, cmd: str) -> object: ...
 
-    def query(self, query: str) -> QueryResult: ...
+    def query(
+        self,
+        query: str,
+        parameters: dict[str, object] | Sequence[object] | None = None,
+    ) -> QueryResult: ...
 
     def insert(
         self,

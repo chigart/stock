@@ -1,3 +1,7 @@
+from collections.abc import Sequence
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
+from pathlib import Path
 from uuid import uuid4
 
 import clickhouse_connect
@@ -10,6 +14,9 @@ from tests.infrastructure.availability import require_tcp_service
 from tests.infrastructure.config import IntegrationSettings
 
 pytestmark = pytest.mark.integration
+_QUERY_DIRECTORY = (
+    Path(__file__).resolve().parents[2] / "docs" / "analytics" / "queries"
+)
 
 
 def test_clickhouse_schema_initialization_is_idempotent(
@@ -112,3 +119,279 @@ def test_clickhouse_application_user_can_create_insert_and_query(
         )
     finally:
         client.close()
+
+
+def test_analytics_query_examples_deduplicate_replayed_rows(
+    integration_settings: IntegrationSettings,
+) -> None:
+    settings = integration_settings
+    require_tcp_service(
+        "ClickHouse", settings.clickhouse_host, settings.clickhouse_port
+    )
+    client = clickhouse_connect.get_client(
+        host=settings.clickhouse_host,
+        port=settings.clickhouse_port,
+        username=settings.clickhouse_user,
+        password=settings.clickhouse_password,
+        database=settings.clickhouse_database,
+        connect_timeout=5,
+        send_receive_timeout=10,
+    )
+    symbol = f"Q{uuid4().hex[:10].upper()}"
+    first_id = uuid4()
+    second_id = uuid4()
+    quote_id = uuid4()
+    bar_id = uuid4()
+    aggregation_id = f"{symbol}|2026-01-02T20:30:00Z|1 minute"
+    start_time = datetime(2026, 1, 2, 20, 30, tzinfo=timezone.utc)
+    trade_times = (
+        start_time + timedelta(seconds=15),
+        start_time + timedelta(seconds=45),
+    )
+    end_time = start_time + timedelta(minutes=1)
+
+    def run_query(
+        filename: str,
+        parameters: dict[str, datetime] | None = None,
+    ) -> Sequence[Sequence[object]]:
+        query = (_QUERY_DIRECTORY / filename).read_text(encoding="utf-8")
+        for table_name in (
+            "market_trades",
+            "market_quotes",
+            "market_bars",
+            "trade_aggregates_1m",
+        ):
+            query = query.replace(
+                f"FROM {table_name}", f"FROM analytics_test_{table_name}"
+            )
+        return client.query(query, parameters=parameters).result_set
+
+    try:
+        client.command(
+            "CREATE TEMPORARY TABLE analytics_test_market_trades "
+            "(event_id UUID, symbol String, event_time DateTime64(6, 'UTC'), "
+            "trade_id String, price Decimal(18, 10), quantity Decimal(18, 10), "
+            "exchange String) ENGINE = Memory"
+        )
+        client.command(
+            "CREATE TEMPORARY TABLE analytics_test_market_quotes "
+            "(event_id UUID, symbol String, event_time DateTime64(6, 'UTC'), "
+            "bid_price Decimal(18, 10), ask_price Decimal(18, 10), "
+            "bid_size Decimal(18, 10), ask_size Decimal(18, 10)) ENGINE = Memory"
+        )
+        client.command(
+            "CREATE TEMPORARY TABLE analytics_test_market_bars "
+            "(event_id UUID, symbol String, interval String, "
+            "window_start DateTime64(6, 'UTC'), window_end DateTime64(6, 'UTC'), "
+            "open Decimal(18, 10), high Decimal(18, 10), low Decimal(18, 10), "
+            "close Decimal(18, 10), volume Decimal(18, 10)) ENGINE = Memory"
+        )
+        client.command(
+            "CREATE TEMPORARY TABLE analytics_test_trade_aggregates_1m "
+            "(aggregation_id String, symbol String, "
+            "window_start DateTime64(6, 'UTC'), window_end DateTime64(6, 'UTC'), "
+            "trade_count UInt64, total_volume Decimal(38, 10), "
+            "vwap Nullable(Decimal(18, 10))) ENGINE = Memory"
+        )
+
+        trade_rows = [
+            (
+                first_id,
+                symbol,
+                trade_times[0],
+                "first",
+                Decimal("10"),
+                Decimal("2"),
+                "D",
+            ),
+            (
+                first_id,
+                symbol,
+                trade_times[0],
+                "first",
+                Decimal("10"),
+                Decimal("2"),
+                "D",
+            ),
+            (
+                second_id,
+                symbol,
+                trade_times[1],
+                "second",
+                Decimal("12"),
+                Decimal("3"),
+                "D",
+            ),
+        ]
+        client.insert(
+            "analytics_test_market_trades",
+            trade_rows,
+            column_names=[
+                "event_id",
+                "symbol",
+                "event_time",
+                "trade_id",
+                "price",
+                "quantity",
+                "exchange",
+            ],
+        )
+        client.insert(
+            "analytics_test_market_quotes",
+            [
+                (
+                    quote_id,
+                    symbol,
+                    trade_times[1],
+                    Decimal("11"),
+                    Decimal("13"),
+                    Decimal("4"),
+                    Decimal("5"),
+                ),
+                (
+                    quote_id,
+                    symbol,
+                    trade_times[1],
+                    Decimal("11"),
+                    Decimal("13"),
+                    Decimal("4"),
+                    Decimal("5"),
+                ),
+            ],
+            column_names=[
+                "event_id",
+                "symbol",
+                "event_time",
+                "bid_price",
+                "ask_price",
+                "bid_size",
+                "ask_size",
+            ],
+        )
+        client.insert(
+            "analytics_test_market_bars",
+            [
+                (
+                    bar_id,
+                    symbol,
+                    "1m",
+                    start_time,
+                    end_time,
+                    Decimal("10"),
+                    Decimal("12"),
+                    Decimal("9"),
+                    Decimal("11"),
+                    Decimal("5"),
+                ),
+                (
+                    bar_id,
+                    symbol,
+                    "1m",
+                    start_time,
+                    end_time,
+                    Decimal("10"),
+                    Decimal("12"),
+                    Decimal("9"),
+                    Decimal("11"),
+                    Decimal("5"),
+                ),
+            ],
+            column_names=[
+                "event_id",
+                "symbol",
+                "interval",
+                "window_start",
+                "window_end",
+                "open",
+                "high",
+                "low",
+                "close",
+                "volume",
+            ],
+        )
+        aggregate_row = (
+            aggregation_id,
+            symbol,
+            start_time,
+            end_time,
+            2,
+            Decimal("5"),
+            Decimal("11.2"),
+        )
+        client.insert(
+            "analytics_test_trade_aggregates_1m",
+            [aggregate_row, aggregate_row],
+            column_names=[
+                "aggregation_id",
+                "symbol",
+                "window_start",
+                "window_end",
+                "trade_count",
+                "total_volume",
+                "vwap",
+            ],
+        )
+
+        range_parameters = {"start_time": start_time, "end_time": end_time}
+        latest_trade = run_query("latest_trade_per_symbol.sql")
+        latest_quote = run_query("latest_quote_per_symbol.sql")
+        latest_bar = run_query("latest_bar_per_symbol.sql")
+        ranged_trades = run_query("trades_in_time_range.sql", range_parameters)
+        statistics = run_query("price_volume_statistics_by_symbol.sql")
+        vwap = run_query("one_minute_vwap.sql")
+        trade_counts = run_query("trade_counts_by_symbol.sql")
+        highest_volume = run_query("highest_volume_symbols.sql")
+        price_range = run_query("price_range_by_period.sql", range_parameters)
+    finally:
+        client.close()
+
+    assert latest_trade == [
+        (
+            symbol,
+            trade_times[1].replace(tzinfo=None),
+            "second",
+            Decimal("12"),
+            Decimal("3"),
+            "D",
+        )
+    ]
+    assert latest_quote == [
+        (
+            symbol,
+            trade_times[1].replace(tzinfo=None),
+            Decimal("11"),
+            Decimal("13"),
+            Decimal("4"),
+            Decimal("5"),
+        )
+    ]
+    assert latest_bar == [
+        (
+            symbol,
+            "1m",
+            start_time.replace(tzinfo=None),
+            end_time.replace(tzinfo=None),
+            Decimal("10"),
+            Decimal("12"),
+            Decimal("9"),
+            Decimal("11"),
+            Decimal("5"),
+        )
+    ]
+    assert len(ranged_trades) == 2
+    assert statistics == [
+        (symbol, 2, Decimal("10"), Decimal("12"), Decimal("11"), Decimal("5"))
+    ]
+    assert vwap == [
+        (
+            symbol,
+            start_time.replace(tzinfo=None),
+            end_time.replace(tzinfo=None),
+            2,
+            Decimal("5"),
+            Decimal("11.2"),
+        )
+    ]
+    assert trade_counts == [(symbol, 2)]
+    assert highest_volume == [(symbol, Decimal("5"))]
+    assert price_range == [(symbol, Decimal("10"), Decimal("12"), Decimal("2"))]

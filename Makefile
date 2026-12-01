@@ -5,8 +5,9 @@ KAFKA_COMPOSE := docker compose --env-file .env -f infrastructure/docker-compose
 .PHONY: help up down status logs logs-kafka logs-clickhouse logs-postgres reset validate \
 	kafka-topics-init kafka-topics-list kafka-topics-describe kafka-produce \
 	kafka-consume ingest-alpaca ingest-alpaca-test ingest-alpaca-dry-run \
-	stream-start stream-status stream-stop test-unit test-integration test-ingestion test-spark \
-	test-spark-integration lint spark-setup
+	clickhouse-init stream-start stream-status stream-stop test-unit test-integration \
+	test-clickhouse-integration test-ingestion test-spark test-spark-integration \
+	lint spark-setup
 
 help: ## Show available targets
 	@awk 'BEGIN {FS = ":.*##"} /^[a-zA-Z0-9_-]+:.*##/ {printf "  %-20s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -61,6 +62,9 @@ kafka-produce: ## Publish a sample batch of synthetic trades
 kafka-consume: ## Consume market events as the local debug group
 	@python -m stock_market_platform consume --topics market.trades market.quotes market.bars --group-id market-data-debug
 
+clickhouse-init: ## Initialize the versioned ClickHouse analytics schema
+	@python -m stock_market_platform clickhouse init
+
 ingest-alpaca: kafka-topics-init ## Ingest the configured Alpaca live feed into Kafka
 	@python -m stock_market_platform ingest alpaca
 
@@ -84,6 +88,9 @@ test-unit: ## Run unit tests
 
 test-integration: ## Run tests requiring local infrastructure
 	@python -m pytest tests/infrastructure tests/integration -v
+
+test-clickhouse-integration: ## Run ClickHouse schema, client, and query integration tests
+	@python -m pytest tests/integration/test_clickhouse.py -v
 
 test-ingestion: ## Run ingestion unit tests and the Kafka-backed pipeline test
 	@python -m pytest tests/unit/providers tests/unit/test_ingestion_pipeline.py \

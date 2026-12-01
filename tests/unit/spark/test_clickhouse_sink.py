@@ -383,6 +383,34 @@ def test_clickhouse_insert_failure_propagates_from_microbatch(
     assert client.closed
 
 
+def test_clickhouse_sink_preserves_duplicate_event_rows_for_query_reconciliation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = _ClickHouseClient(ClickHouseSettings(password="test-password"))
+    monkeypatch.setattr(clickhouse_sink, "ClickHouseClient", lambda _settings: client)
+    events = _Events()
+    query = write_clickhouse_stream(
+        cast(Any, events),
+        SparkSettings(),
+        ClickHouseSettings(password="test-password"),
+        dataset="trade",
+        query_name="clickhouse-trades",
+    )
+    duplicate = _trade_event(_EVENT_ID)
+
+    assert events.writeStream.callback is not None
+    events.writeStream.callback(
+        _Batch([{"event": duplicate}, {"event": duplicate}]),
+        3,
+    )
+
+    inserted_rows = client.inserts[0][1]
+    assert len(inserted_rows) == 2
+    assert inserted_rows[0][0] == inserted_rows[1][0] == UUID(_EVENT_ID)
+    assert query is events.writeStream
+    assert client.closed
+
+
 def test_spark_foreach_batch_stream_inserts_file_source_rows(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
@@ -405,20 +433,17 @@ def test_spark_foreach_batch_stream_inserts_file_source_rows(
     )
     query = None
     try:
-        events = (
-            spark.readStream.schema(
-                StructType(
-                    [
-                        StructField(
-                            "event",
-                            market_event_schema("trade"),
-                            nullable=True,
-                        )
-                    ]
-                )
+        events = spark.readStream.schema(
+            StructType(
+                [
+                    StructField(
+                        "event",
+                        market_event_schema("trade"),
+                        nullable=True,
+                    )
+                ]
             )
-            .json(str(input_dir))
-        )
+        ).json(str(input_dir))
         query = write_clickhouse_stream(
             events,
             SparkSettings(

@@ -38,6 +38,13 @@ Alpaca / synthetic generator
                                │
                                ▼
                        ClickHouse batch sinks
+                              │
+                              ▼
+             ClickHouse MergeTree analytics tables
+                              │
+                              ▼
+                Duplicate-aware SQL examples
+               (`docs/analytics/queries/`)
 ```
 
 The analytics aggregation reads canonical trades directly, using the same
@@ -82,11 +89,23 @@ advanced watermark may be dropped rather than sent to the DLQ.
 
 ClickHouse sinks use independent persistent checkpoints and are not
 transactional with Kafka or Spark progress. A batch retry or recovery can
-insert duplicate rows because the tables use `MergeTree`; this integration
-does not claim exactly-once writes or perform ClickHouse deduplication. Sink
-errors propagate to the corresponding Spark query and are reported by the
-application. ClickHouse retry policy and duplicate reconciliation are not
-implemented in Task 2.
+insert duplicate rows because the tables use append-only `MergeTree` engines.
+The client retries transient connection and ClickHouse operational errors up
+to `CLICKHOUSE_MAX_RETRIES` times (three by default), using exponential
+backoff capped at 60 seconds. Data mapping, schema, and other permanent errors
+are not retried. Exhausted failures propagate from `foreachBatch`, fail the
+corresponding Spark query, and are reported by the application; failed batches
+are not silently skipped.
+
+These are at-least-once writes, not exactly-once. A lost response after a
+successful insert or checkpoint recovery can replay a microbatch, and ClickHouse
+inserts are not atomic with checkpoint commits. Raw MergeTree tables retain
+replayed rows for inspection. The examples in `docs/analytics/queries/` group
+by stable trade/quote/bar event IDs or aggregation IDs and use `any()` for the
+identical values of replayed rows, so analytical counts and sums count one
+logical event. This relies on a stable ID identifying the same event payload;
+conflicting payloads under one ID require investigation rather than implicit
+correction.
 
 This local single-broker pipeline has no broker redundancy. It does not provide
 historical batch processing or revision-aware bar reconciliation.

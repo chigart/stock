@@ -41,26 +41,16 @@ Relevant settings:
 | `STREAMING_WATERMARK_DELAY` | `2 minutes` | Event-time state horizon |
 | `STREAMING_TRIGGER_INTERVAL` | `10 seconds` | Processing trigger interval |
 | `CLICKHOUSE_INSERT_BATCH_SIZE` | `1000` | Maximum rows sent in one ClickHouse insert |
+| `CLICKHOUSE_MAX_RETRIES` | `3` | Retries after the first transient ClickHouse operation failure (maximum `10`) |
+| `CLICKHOUSE_RETRY_BACKOFF_SECONDS` | `0.25` | Initial exponential retry delay, in seconds; delay is capped at 60 seconds |
 
-Initialize the ClickHouse schema before starting the streaming application.
 Set `CLICKHOUSE_HOST`, `CLICKHOUSE_HTTP_PORT`, `CLICKHOUSE_DATABASE`,
 `CLICKHOUSE_APP_USER`, and `CLICKHOUSE_APP_PASSWORD` in `.env`; ClickHouse
-continues to run in Compose while Spark connects from the host.
-
-Run the existing versioned, idempotent schema initializer from the repository
-root:
+continues to run in Compose while Spark connects from the host. Initialize the
+versioned, additive schema before starting the streaming application:
 
 ```bash
-python - <<'PY'
-from stock_market_platform.clickhouse.client import ClickHouseClient
-from stock_market_platform.config import load_clickhouse_settings
-
-client = ClickHouseClient(load_clickhouse_settings())
-try:
-    client.initialize_schema()
-finally:
-    client.close()
-PY
+make clickhouse-init
 ```
 
 Start Kafka and initialize required topics, then start the application:
@@ -103,10 +93,50 @@ before removing it. Deletion forgets source offsets and stateful deduplication
 and aggregation state. A subsequent start can replay retained Kafka records,
 emit duplicate output, or miss records that Kafka has already expired. It
 does not delete Kafka topic data. Spark/Kafka delivery is at-least-once, not
-exactly-once. ClickHouse inserts are not atomic with Spark checkpoint commits,
-so replay can create duplicate rows; keep ClickHouse checkpoints across
-restarts. This task does not add retries or duplicate reconciliation. See
+exactly-once. ClickHouse transient connection and operational errors receive
+up to the configured number of retries with exponential backoff; data/schema
+errors fail immediately. After retries are exhausted, the sink error propagates
+and fails its query. Restart after resolving the problem with the same
+checkpoint so Spark can replay the incomplete batch. ClickHouse inserts are
+not atomic with Spark checkpoint commits, so replay can leave duplicate rows.
+The append-only tables retain those rows; analytical query examples deduplicate
+by stable event or aggregation IDs. See
 [architecture](architecture.md#delivery-and-limitations).
+
+## Querying persisted data
+
+The reusable SQL examples are in
+[`docs/analytics/queries/`](../analytics/queries/). The time-range examples
+accept ClickHouse query parameters named `start_time` and `end_time`, both
+timezone-aware UTC datetimes. They use unqualified table names, so the
+configured `CLICKHOUSE_DATABASE` is selected by the client. For example:
+
+```python
+from datetime import datetime, timezone
+from pathlib import Path
+
+from stock_market_platform.clickhouse.client import ClickHouseClient
+from stock_market_platform.config import load_clickhouse_settings
+
+client = ClickHouseClient(load_clickhouse_settings())
+try:
+    query = Path(
+        "docs/analytics/queries/trades_in_time_range.sql"
+    ).read_text(encoding="utf-8")
+    rows = client.query(
+        query,
+        parameters={
+            "start_time": datetime(2026, 1, 2, tzinfo=timezone.utc),
+            "end_time": datetime(2026, 1, 3, tzinfo=timezone.utc),
+        },
+    ).result_set
+finally:
+    client.close()
+```
+
+The examples collapse exact replays by stable IDs before aggregating. The
+underlying tables remain append-only, so direct raw-row counts include replayed
+inserts.
 
 ## Testing
 
@@ -117,13 +147,19 @@ test against local infrastructure:
 make test-spark
 make up
 make test-spark-integration
+make test-clickhouse-integration
 ```
 
 The integration test publishes deterministic synthetic trades, checks
 processed events, DLQ routing and aggregate calculations, then restarts a
-query with its checkpoint and verifies processing resumes. Unit tests cover
-ClickHouse event mapping, precision-preserving conversions, empty batches, and
-bounded inserts. The full project suite is `python -m pytest`; it excludes
+query with its checkpoint and verifies processing resumes. The ClickHouse
+integration tests verify schema initialization, stored types, analytical
+queries, and duplicate-aware results. The Spark-to-ClickHouse integration test
+in `make test-spark-integration` writes all four datasets, restarts a sink from
+its checkpoint, and verifies duplicate rows are retained while unique event
+IDs are counted once. Unit tests cover ClickHouse event mapping,
+precision-preserving conversions, empty batches, bounded inserts, retries, and
+permanent failure propagation. The full project suite is `python -m pytest`; it excludes
 opt-in external-provider tests by default. `make test-integration` runs tests
 that require the configured local services. No Alpaca credentials are needed
 for Spark tests.

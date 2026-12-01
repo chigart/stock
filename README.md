@@ -143,15 +143,17 @@ troubleshooting.
 After Kafka is running, start the streaming application:
 
 ```bash
+make clickhouse-init
 make stream-start
 ```
 
 This is equivalent to `python -m stock_market_platform stream start`. The
 command initializes and verifies the required Kafka topics before starting
 the independent Spark queries for processed trades, quotes, bars, trade
-aggregations, dead-letter events, and ClickHouse persistence. The ClickHouse
-schema must already be initialized and the application credentials must be
-configured in `.env`. Kafka and ClickHouse queries use separate checkpoints
+aggregations, dead-letter events, and ClickHouse persistence. Initialize the
+versioned ClickHouse schema with `make clickhouse-init` before the first run;
+the application credentials must be configured in `.env`. Kafka and
+ClickHouse queries use separate checkpoints
 below `SPARK_CHECKPOINT_DIR/kafka` and `SPARK_CHECKPOINT_DIR/clickhouse`.
 Send SIGINT or SIGTERM to stop the queries gracefully. Topic initialization is
 safe to repeat: existing topics are
@@ -173,6 +175,25 @@ python -m stock_market_platform stream stop
 Equivalent Make targets are `make stream-status` and `make stream-stop`.
 Process status reports whether the CLI process is running; it is not a
 replacement for Spark query or Kafka health monitoring.
+
+ClickHouse retries transient connection and operational errors using bounded
+exponential backoff (`CLICKHOUSE_MAX_RETRIES=3` and
+`CLICKHOUSE_RETRY_BACKOFF_SECONDS=0.25` by default). Permanent data or schema
+errors fail the affected Spark query rather than dropping the batch. ClickHouse
+inserts are not atomic with Spark checkpoints, so delivery is at-least-once and
+replay can leave duplicate rows in the append-only tables. The SQL examples
+deduplicate by stable event or aggregation IDs for analytical results; they do
+not remove the underlying replayed rows.
+
+### Querying ClickHouse
+
+Reusable queries for latest trades/quotes/bars, time-range trades, price and
+volume statistics, one-minute VWAP, trade counts, highest-volume symbols, and
+period price ranges are in [`docs/analytics/queries/`](docs/analytics/queries/).
+Time-range examples use `start_time` and `end_time` query parameters as UTC
+datetimes. The
+[stream-processing operations guide](docs/stream-processing/operations.md#querying-persisted-data)
+shows how to run an example with `ClickHouseClient`.
 
 ### Alpaca ingestion workflow
 
@@ -306,6 +327,7 @@ cp .env.example .env
 make up
 make test-unit
 make test-integration
+make test-clickhouse-integration
 make lint
 ```
 Their connection settings come from `.env` and can be overridden by
@@ -378,6 +400,11 @@ interactive confirmation, the reset is cancelled and data is left untouched.
 - **Spark cannot reach Kafka:** verify Kafka is healthy and
   `KAFKA_BOOTSTRAP_SERVERS` uses the host listener; inspect the streaming
   process logs for query-specific errors.
+- **ClickHouse schema or stream sink fails:** verify ClickHouse health and
+  application credentials with `make status`, initialize the schema with
+  `make clickhouse-init`, and inspect the stream logs for the table or query
+  error. After correcting the cause, restart with the existing ClickHouse
+  checkpoints; retries are bounded, and replay can create duplicate rows.
 - **Authentication fails after changing credentials:** initialization scripts
   run automatically only when a service initializes an empty data volume.
   Follow the safe reinitialization instructions in the

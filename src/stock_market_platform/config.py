@@ -76,6 +76,8 @@ class ClickHouseSettings(BaseModel):
     connect_timeout_seconds: int = Field(default=5, ge=1)
     send_receive_timeout_seconds: int = Field(default=10, ge=1)
     insert_batch_size: int = Field(default=1000, ge=1)
+    max_retries: int = Field(default=3, ge=0, le=10)
+    retry_backoff_seconds: float = Field(default=0.25, ge=0, le=60)
 
     @field_validator("database")
     @classmethod
@@ -199,6 +201,10 @@ def load_clickhouse_settings(
             "username": values.get("CLICKHOUSE_APP_USER", "stock_app"),
             "password": values.get("CLICKHOUSE_APP_PASSWORD"),
             "insert_batch_size": values.get("CLICKHOUSE_INSERT_BATCH_SIZE", "1000"),
+            "max_retries": values.get("CLICKHOUSE_MAX_RETRIES", "3"),
+            "retry_backoff_seconds": values.get(
+                "CLICKHOUSE_RETRY_BACKOFF_SECONDS", "0.25"
+            ),
         }
     )
 

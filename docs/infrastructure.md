@@ -168,8 +168,10 @@ environment variables. The connection settings are `KAFKA_BOOTSTRAP_SERVERS`,
 `POSTGRES_APP_PASSWORD`. Missing required settings are reported as a test
 configuration error. Unreachable services are skipped as unavailable;
 connection, authentication, and functional failures are reported separately.
-Test topics and tables use unique names, and test data is removed after each
-test.
+Test topics and temporary tables use unique names and are removed after each
+test. The Spark-to-ClickHouse integration also removes its uniquely identified
+rows from application tables after checking sink and checkpoint-recovery
+behavior.
 
 ## Local Spark setup
 
@@ -206,17 +208,10 @@ that application account and runs `SELECT 1`.
 
 The image runs initialization scripts only when it initializes an empty data
 volume. ClickHouse schema creation is versioned and additive. After the
-database exists, initialize its tables with the application client:
+database exists, initialize its tables with the CLI:
 
-```python
-from stock_market_platform.clickhouse.client import ClickHouseClient
-from stock_market_platform.config import load_clickhouse_settings
-
-client = ClickHouseClient(load_clickhouse_settings())
-try:
-    client.initialize_schema()
-finally:
-    client.close()
+```bash
+make clickhouse-init
 ```
 
 The schema creates `market_data.market_trades`, `market_data.market_quotes`,
@@ -227,7 +222,30 @@ ordered by symbol and time for time-series queries. Each initialization applies
 only unapplied migrations recorded in `market_data.schema_migrations`; future
 schema changes must be new additive migrations, not edits that drop or recreate
 existing tables. `MergeTree` is append-oriented and does not itself deduplicate
-replayed records.
+replayed records. Analytical query examples group by stable event or aggregate
+IDs before computing counts and sums. ClickHouse writes use bounded batches and
+retry transient connection/operational failures with exponential backoff; the
+maximum retry count and initial delay are set with `CLICKHOUSE_MAX_RETRIES`
+and `CLICKHOUSE_RETRY_BACKOFF_SECONDS`.
+
+The table-specific time keys are:
+
+| Table | Partition key | Sorting key |
+|---|---|---|
+| `market_trades` | `toYYYYMM(event_time)` | `(symbol, event_time, event_id)` |
+| `market_quotes` | `toYYYYMM(event_time)` | `(symbol, event_time, event_id)` |
+| `market_bars` | `toYYYYMM(window_start)` | `(symbol, interval, window_start, event_id)` |
+| `trade_aggregates_1m` | `toYYYYMM(window_start)` | `(symbol, window_start)` |
+
+Trades store `trade_id`, price, quantity, exchange, conditions, and optional
+currency/tape; quotes store bid/ask prices and sizes, exchanges, and optional
+conditions/currency/tape; bars store interval, OHLC, volume, and optional VWAP
+and trade count; one-minute aggregates store the aggregation ID, trade count,
+total volume, VWAP, and min/max/average prices. Trades, quotes, and bars use
+their event UUID as the stable replay key; aggregates use `aggregation_id`.
+The three processed-event tables also preserve schema version, source, optional
+provider feed and receive time, symbol, and their event or window timestamps.
+Aggregate rows preserve their event type and schema version.
 
 The checked-in configuration uses `CLICKHOUSE_DATABASE=market_data`. To
 transition an existing local volume configured with a different database,

@@ -89,9 +89,7 @@ def test_kafka_spark_processing_dlq_aggregation_and_checkpoint_recovery(
     spark_settings: SparkSettings,
     spark: SparkSession,
 ) -> None:
-    require_any_tcp_endpoint(
-        "Kafka", integration_settings.kafka_bootstrap_servers
-    )
+    require_any_tcp_endpoint("Kafka", integration_settings.kafka_bootstrap_servers)
     input_topic, processed_topic, dlq_topic, aggregation_topic = temporary_topics
     admin = KafkaAdmin(kafka_settings)
     for topic in temporary_topics:
@@ -168,9 +166,7 @@ def test_kafka_spark_processing_dlq_aggregation_and_checkpoint_recovery(
         )
         source = read_market_topic(spark, spark_settings, input_topic)
         valid, _ = validate_market_events(source, "trade")
-        deduplicated = deduplicate_market_events(
-            valid, "trade", spark_settings
-        )
+        deduplicated = deduplicate_market_events(valid, "trade", spark_settings)
         processed = write_kafka_stream(
             serialize_events_for_kafka(deduplicated),
             spark_settings,
@@ -188,7 +184,10 @@ def test_kafka_spark_processing_dlq_aggregation_and_checkpoint_recovery(
     aggregate_events = _consume_json(kafka_settings, aggregation_topic, expected=1)
     expected_volume = first_trade.quantity + second_trade.quantity
     expected_vwap = (
-        (first_trade.price * first_trade.quantity + second_trade.price * second_trade.quantity)
+        (
+            first_trade.price * first_trade.quantity
+            + second_trade.price * second_trade.quantity
+        )
         / expected_volume
     ).quantize(Decimal("0.0000000001"), rounding=ROUND_HALF_UP)
 
@@ -220,9 +219,7 @@ def test_spark_persists_processed_kafka_datasets_to_clickhouse(
     spark_settings: SparkSettings,
     spark: SparkSession,
 ) -> None:
-    require_any_tcp_endpoint(
-        "Kafka", integration_settings.kafka_bootstrap_servers
-    )
+    require_any_tcp_endpoint("Kafka", integration_settings.kafka_bootstrap_servers)
     require_tcp_service(
         "ClickHouse",
         integration_settings.clickhouse_host,
@@ -273,6 +270,7 @@ def test_spark_persists_processed_kafka_datasets_to_clickhouse(
     trade_event_id = str(uuid4())
     quote_event_id = str(uuid4())
     bar_event_id = str(uuid4())
+    recovered_trade_id = str(uuid4())
     aggregation_id = f"TESTAGG|{uuid4()}"
     events = [
         {
@@ -346,44 +344,101 @@ def test_spark_persists_processed_kafka_datasets_to_clickhouse(
                 )
             )
         for topic, event in zip(topics, events, strict=True):
-            _produce(kafka_settings, topic, [json.dumps(event).encode("utf-8")])
+            payload = json.dumps(event).encode("utf-8")
+            _produce(kafka_settings, topic, [payload, payload])
         for query in queries:
             query.processAllAvailable()
+
+        queries[0].stop()
+        recovered_trade = {
+            **events[0],
+            "event_id": recovered_trade_id,
+            "trade_id": "integration-trade-recovered",
+        }
+        _produce(
+            kafka_settings,
+            topics[0],
+            [json.dumps(recovered_trade).encode("utf-8")],
+        )
+        recovered_trade_query = write_clickhouse_stream(
+            read_processed_market_topic(spark, spark_settings, "trade"),
+            spark_settings,
+            clickhouse_settings,
+            dataset="trade",
+            query_name="integration-clickhouse-trade",
+        )
+        queries.append(recovered_trade_query)
+        recovered_trade_query.processAllAvailable()
 
         trade_result = client.query(
             f"SELECT price, quantity, event_time FROM "
             f"{integration_settings.clickhouse_database}.market_trades "
             f"WHERE event_id = toUUID('{trade_event_id}')"
         ).result_set
+        trade_counts = client.query(
+            f"SELECT count(), countDistinct(event_id) FROM "
+            f"{integration_settings.clickhouse_database}.market_trades "
+            f"WHERE event_id IN (toUUID('{trade_event_id}'), "
+            f"toUUID('{recovered_trade_id}'))"
+        ).result_set
+        recovered_trade_count = client.query(
+            f"SELECT count() FROM "
+            f"{integration_settings.clickhouse_database}.market_trades "
+            f"WHERE event_id = toUUID('{recovered_trade_id}')"
+        ).result_set
         quote_result = client.query(
-            f"SELECT bid_price, ask_size FROM "
+            f"SELECT count(), any(bid_price), any(ask_size) FROM "
             f"{integration_settings.clickhouse_database}.market_quotes "
             f"WHERE event_id = toUUID('{quote_event_id}')"
         ).result_set
         bar_result = client.query(
-            f"SELECT close, volume FROM "
+            f"SELECT count(), any(close), any(volume) FROM "
             f"{integration_settings.clickhouse_database}.market_bars "
             f"WHERE event_id = toUUID('{bar_event_id}')"
         ).result_set
         aggregate_result = client.query(
-            f"SELECT trade_count, total_volume, vwap FROM "
+            f"SELECT count(), any(trade_count), any(total_volume), any(vwap) FROM "
             f"{integration_settings.clickhouse_database}.trade_aggregates_1m "
             f"WHERE aggregation_id = '{aggregation_id}'"
         ).result_set
     finally:
         for query in queries:
             query.stop()
+        client.command(
+            f"ALTER TABLE `{integration_settings.clickhouse_database}`.market_trades "
+            f"DELETE WHERE event_id IN (toUUID('{trade_event_id}'), "
+            f"toUUID('{recovered_trade_id}')) SETTINGS mutations_sync=1"
+        )
+        client.command(
+            f"ALTER TABLE `{integration_settings.clickhouse_database}`.market_quotes "
+            f"DELETE WHERE event_id = toUUID('{quote_event_id}') "
+            "SETTINGS mutations_sync=1"
+        )
+        client.command(
+            f"ALTER TABLE `{integration_settings.clickhouse_database}`.market_bars "
+            f"DELETE WHERE event_id = toUUID('{bar_event_id}') "
+            "SETTINGS mutations_sync=1"
+        )
+        client.command(
+            f"ALTER TABLE "
+            f"`{integration_settings.clickhouse_database}`.trade_aggregates_1m "
+            f"DELETE WHERE aggregation_id = '{aggregation_id}' "
+            "SETTINGS mutations_sync=1"
+        )
         client.close()
 
-    assert trade_result[0][0] == Decimal("10.1234567890")
+    assert len(trade_result) == 2
+    assert all(row[0] == Decimal("10.1234567890") for row in trade_result)
     assert trade_result[0][1] == Decimal("2.5000000000")
     event_time = trade_result[0][2]
     assert isinstance(event_time, datetime)
     assert event_time.microsecond == 123456
-    assert quote_result == [(Decimal("10.0000000000"), Decimal("3.0000000000"))]
-    assert bar_result == [(Decimal("10.5000000000"), Decimal("50.0000000000"))]
+    assert trade_counts == [(3, 2)]
+    assert recovered_trade_count == [(1,)]
+    assert quote_result == [(2, Decimal("10.0000000000"), Decimal("3.0000000000"))]
+    assert bar_result == [(2, Decimal("10.5000000000"), Decimal("50.0000000000"))]
     assert aggregate_result == [
-        (2, Decimal("3.0000000000"), Decimal("10.5000000000"))
+        (2, 2, Decimal("3.0000000000"), Decimal("10.5000000000"))
     ]
 
 
@@ -409,9 +464,7 @@ def _trade(
     return json.dumps(event).encode("utf-8")
 
 
-def _produce(
-    settings: KafkaSettings, topic: str, values: list[bytes]
-) -> None:
+def _produce(settings: KafkaSettings, topic: str, values: list[bytes]) -> None:
     producer = Producer(settings.producer_config)
     for value in values:
         producer.produce(topic, key=b"AAPL", value=value)

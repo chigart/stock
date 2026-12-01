@@ -1,8 +1,10 @@
 from collections.abc import Sequence
 
 import pytest
+from clickhouse_connect.driver.exceptions import OperationalError, ProgrammingError
 from pydantic import ValidationError
 
+from stock_market_platform.clickhouse import client as clickhouse_client
 from stock_market_platform.clickhouse.client import ClickHouseClient
 from stock_market_platform.config import (
     ClickHouseSettings,
@@ -22,15 +24,22 @@ class _ClickHouseConnection:
         self.inserts: list[
             tuple[str, Sequence[Sequence[object]], str | Sequence[str]]
         ] = []
+        self.query_parameters: object = None
         self.closed = False
 
     def command(self, cmd: str) -> object:
         self.commands.append(cmd)
         return "ok"
 
-    def query(self, query: str) -> _QueryResult:
-        assert "SELECT max(version)" in query
-        return _QueryResult([(self.version,)])
+    def query(
+        self,
+        query: str,
+        parameters: object = None,
+    ) -> _QueryResult:
+        self.query_parameters = parameters
+        if "SELECT max(version)" in query:
+            return _QueryResult([(self.version,)])
+        return _QueryResult([])
 
     def insert(
         self,
@@ -58,6 +67,8 @@ def test_clickhouse_settings_load_from_environment_and_hide_password() -> None:
             "CLICKHOUSE_APP_USER": "analytics",
             "CLICKHOUSE_APP_PASSWORD": password,
             "CLICKHOUSE_INSERT_BATCH_SIZE": "250",
+            "CLICKHOUSE_MAX_RETRIES": "4",
+            "CLICKHOUSE_RETRY_BACKOFF_SECONDS": "0.5",
         }
     )
 
@@ -66,12 +77,28 @@ def test_clickhouse_settings_load_from_environment_and_hide_password() -> None:
     assert settings.database == "market_data"
     assert settings.username == "analytics"
     assert settings.insert_batch_size == 250
+    assert settings.max_retries == 4
+    assert settings.retry_backoff_seconds == 0.5
     assert password not in repr(settings)
 
 
 def test_clickhouse_settings_reject_nonpositive_insert_batch_size() -> None:
     with pytest.raises(ValidationError):
         ClickHouseSettings(password="test-password", insert_batch_size=0)
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [("max_retries", -1), ("max_retries", 11), ("retry_backoff_seconds", -0.1)],
+)
+def test_clickhouse_settings_reject_invalid_retry_policy(
+    field: str,
+    value: int | float,
+) -> None:
+    with pytest.raises(ValidationError):
+        ClickHouseSettings.model_validate(
+            {"password": "test-password", field: value}
+        )
 
 
 def test_clickhouse_settings_reject_invalid_database_identifier() -> None:
@@ -144,6 +171,18 @@ def test_client_closes_the_connection() -> None:
     assert connection.closed
 
 
+def test_query_forwards_typed_parameters() -> None:
+    connection = _ClickHouseConnection()
+    client = ClickHouseClient(
+        ClickHouseSettings(password="test-password"),
+        client=connection,
+    )
+
+    client.query("SELECT {symbol:String}", parameters={"symbol": "AAPL"})
+
+    assert connection.query_parameters == {"symbol": "AAPL"}
+
+
 def test_insert_rejects_unsafe_table_name() -> None:
     connection = _ClickHouseConnection()
     client = ClickHouseClient(
@@ -155,3 +194,145 @@ def test_insert_rejects_unsafe_table_name() -> None:
         client.insert("market_trades; DROP DATABASE market_data", [], [])
 
     assert connection.inserts == []
+
+
+def test_insert_retries_transient_clickhouse_errors_with_exponential_backoff(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class FlakyConnection(_ClickHouseConnection):
+        def __init__(self) -> None:
+            super().__init__()
+            self.insert_attempts = 0
+
+        def insert(
+            self,
+            table: str,
+            data: Sequence[Sequence[object]],
+            column_names: Sequence[str],
+            database: str | None = None,
+        ) -> object:
+            self.insert_attempts += 1
+            if self.insert_attempts < 3:
+                if self.insert_attempts == 1:
+                    raise OperationalError("HTTP request failed") from ConnectionError(
+                        "connection refused"
+                    )
+                raise OperationalError(
+                    "server temporarily unavailable",
+                    code=210,
+                    name="NETWORK_ERROR",
+                )
+            return super().insert(table, data, column_names, database)
+
+    connection = FlakyConnection()
+    delays: list[float] = []
+    monkeypatch.setattr(clickhouse_client.time, "sleep", delays.append)
+    client = ClickHouseClient(
+        ClickHouseSettings(
+            password="test-password",
+            max_retries=2,
+            retry_backoff_seconds=0.25,
+        ),
+        client=connection,
+    )
+
+    client.insert("market_trades", [(1,)], ["id"])
+
+    assert connection.insert_attempts == 3
+    assert delays == [0.25, 0.5]
+    assert connection.inserts == [("market_data.market_trades", [(1,)], ["id"])]
+
+
+def test_insert_does_not_retry_permanent_schema_errors(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class InvalidTableConnection(_ClickHouseConnection):
+        def __init__(self) -> None:
+            super().__init__()
+            self.insert_attempts = 0
+
+        def insert(
+            self,
+            table: str,
+            data: Sequence[Sequence[object]],
+            column_names: Sequence[str],
+            database: str | None = None,
+        ) -> object:
+            del table, data, column_names, database
+            self.insert_attempts += 1
+            raise ProgrammingError("unknown table", code=60, name="UNKNOWN_TABLE")
+
+    connection = InvalidTableConnection()
+    def fail_retry(delay: float) -> None:
+        del delay
+        pytest.fail("permanent errors must not be retried")
+
+    monkeypatch.setattr(clickhouse_client.time, "sleep", fail_retry)
+    client = ClickHouseClient(
+        ClickHouseSettings(password="test-password", max_retries=3),
+        client=connection,
+    )
+
+    with pytest.raises(ProgrammingError, match="unknown table"):
+        client.insert("market_trades", [(1,)], ["id"])
+
+    assert connection.insert_attempts == 1
+
+
+def test_connection_creation_retries_transient_os_errors(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    connection = _ClickHouseConnection()
+    attempts = 0
+    delays: list[float] = []
+
+    def connect(**_settings: object) -> _ClickHouseConnection:
+        nonlocal attempts
+        del _settings
+        attempts += 1
+        if attempts == 1:
+            raise OSError("connection refused")
+        return connection
+
+    monkeypatch.setattr(clickhouse_client.clickhouse_connect, "get_client", connect)
+    monkeypatch.setattr(clickhouse_client.time, "sleep", delays.append)
+
+    client = ClickHouseClient(
+        ClickHouseSettings(
+            password="test-password",
+            max_retries=1,
+            retry_backoff_seconds=0.5,
+        )
+    )
+
+    assert attempts == 2
+    assert delays == [0.5]
+    client.close()
+
+
+def test_unavailable_clickhouse_fails_after_bounded_retries(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    attempts = 0
+    delays: list[float] = []
+
+    def connect(**_settings: object) -> _ClickHouseConnection:
+        nonlocal attempts
+        del _settings
+        attempts += 1
+        raise OSError("connection refused")
+
+    monkeypatch.setattr(clickhouse_client.clickhouse_connect, "get_client", connect)
+    monkeypatch.setattr(clickhouse_client.time, "sleep", delays.append)
+
+    with pytest.raises(OSError, match="connection refused"):
+        ClickHouseClient(
+            ClickHouseSettings(
+                password="test-password",
+                max_retries=2,
+                retry_backoff_seconds=0.25,
+            )
+        )
+
+    assert attempts == 3
+    assert delays == [0.25, 0.5]

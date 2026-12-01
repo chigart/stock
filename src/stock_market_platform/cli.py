@@ -9,10 +9,16 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from types import FrameType
 
+from clickhouse_connect.driver.exceptions import ClickHouseError
 from confluent_kafka import KafkaException
 from pydantic import ValidationError
 
-from stock_market_platform.config import load_settings, load_spark_settings
+from stock_market_platform.clickhouse.client import ClickHouseClient
+from stock_market_platform.config import (
+    load_clickhouse_settings,
+    load_settings,
+    load_spark_settings,
+)
 from stock_market_platform.events import MarketEvent
 from stock_market_platform.ingestion.application import AlpacaIngestionApplication
 from stock_market_platform.kafka.admin import KafkaAdmin, get_broker_metadata
@@ -51,9 +57,7 @@ from stock_market_platform.synthetic import (
 
 logger = logging.getLogger(__name__)
 
-SignalHandler = (
-    signal.Handlers | Callable[[int, FrameType | None], object] | int | None
-)
+SignalHandler = signal.Handlers | Callable[[int, FrameType | None], object] | int | None
 
 
 def _non_negative_int(value: str) -> int:
@@ -294,8 +298,7 @@ def _ingest_alpaca(args: argparse.Namespace) -> int:
         alpaca_settings = _ingestion_settings(args)
     except ValidationError as exc:
         details = "; ".join(
-            error["msg"]
-            for error in exc.errors(include_input=False, include_url=False)
+            error["msg"] for error in exc.errors(include_input=False, include_url=False)
         )
         print(f"Alpaca configuration failed: {details}", file=sys.stderr)
         return 1
@@ -351,6 +354,30 @@ def _stream() -> int:
         return 1
 
 
+def _initialize_clickhouse() -> int:
+    logging.basicConfig(level=logging.INFO)
+    client: ClickHouseClient | None = None
+    try:
+        client = ClickHouseClient(load_clickhouse_settings())
+        client.initialize_schema()
+    except (
+        ClickHouseError,
+        OSError,
+        RuntimeError,
+        TimeoutError,
+        ValidationError,
+        ValueError,
+    ) as exc:
+        print(f"ClickHouse schema initialization failed: {exc}", file=sys.stderr)
+        return 1
+    finally:
+        if client is not None:
+            client.close()
+
+    print("ClickHouse schema initialized")
+    return 0
+
+
 def _start_stream() -> int:
     try:
         return run_stream_process(_stream)
@@ -394,12 +421,17 @@ def main(argv: list[str] | None = None) -> int:
     stream_parser = commands.add_parser(
         "stream", help="run Spark Structured Streaming market-data processing"
     )
-    stream_commands = stream_parser.add_subparsers(
-        dest="stream_command", required=True
-    )
+    stream_commands = stream_parser.add_subparsers(dest="stream_command", required=True)
     stream_commands.add_parser("start", help="start Spark stream processing")
     stream_commands.add_parser("status", help="show Spark stream process status")
     stream_commands.add_parser("stop", help="stop Spark stream processing")
+    clickhouse_parser = commands.add_parser("clickhouse", help="manage ClickHouse")
+    clickhouse_commands = clickhouse_parser.add_subparsers(
+        dest="clickhouse_command", required=True
+    )
+    clickhouse_commands.add_parser(
+        "init", help="initialize the versioned ClickHouse schema"
+    )
     topics_parser = commands.add_parser("topics", help="manage Kafka topics")
     topics_commands = topics_parser.add_subparsers(dest="topics_command", required=True)
     topics_commands.add_parser("init", help="create and verify required Kafka topics")
@@ -471,6 +503,8 @@ def main(argv: list[str] | None = None) -> int:
             return _stream_status()
         if args.stream_command == "stop":
             return _stop_stream()
+    if args.command == "clickhouse" and args.clickhouse_command == "init":
+        return _initialize_clickhouse()
 
     try:
         settings = load_settings()

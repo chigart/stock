@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 import pytest
 
 from stock_market_platform import cli
-from stock_market_platform.config import KafkaSettings
+from stock_market_platform.config import ClickHouseSettings, KafkaSettings
 from stock_market_platform.kafka.producer import DeliverySummary
 from stock_market_platform.providers.alpaca.config import (
     AlpacaConfigurationError,
@@ -48,6 +48,84 @@ def test_main_initializes_topics(
     assert cli.main(["topics", "init"]) == 0
     assert capsys.readouterr().out == (
         "Created topic market.trades\nVerified existing topic market.quotes\n"
+    )
+
+
+def test_clickhouse_init_initializes_schema_without_connecting_to_kafka(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    class FakeClickHouseClient:
+        def __init__(self, settings: ClickHouseSettings) -> None:
+            assert settings.password == "test-password"
+            self.initialized = False
+            self.closed = False
+
+        def initialize_schema(self) -> None:
+            self.initialized = True
+
+        def close(self) -> None:
+            self.closed = True
+
+    clients: list[FakeClickHouseClient] = []
+
+    def create_client(settings: ClickHouseSettings) -> FakeClickHouseClient:
+        client = FakeClickHouseClient(settings)
+        clients.append(client)
+        return client
+
+    monkeypatch.setattr(
+        cli,
+        "load_clickhouse_settings",
+        lambda: ClickHouseSettings(password="test-password"),
+    )
+    monkeypatch.setattr(cli, "ClickHouseClient", create_client)
+    monkeypatch.setattr(
+        cli,
+        "load_settings",
+        lambda: pytest.fail("ClickHouse initialization must not load Kafka settings"),
+    )
+
+    assert cli.main(["clickhouse", "init"]) == 0
+    assert clients[0].initialized
+    assert clients[0].closed
+    assert capsys.readouterr().out == "ClickHouse schema initialized\n"
+
+
+def test_clickhouse_init_reports_schema_errors(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from clickhouse_connect.driver.exceptions import ProgrammingError
+
+    class FailedClickHouseClient:
+        def __init__(self, _settings: ClickHouseSettings) -> None:
+            self.closed = False
+
+        def initialize_schema(self) -> None:
+            raise ProgrammingError("schema rejected")
+
+        def close(self) -> None:
+            self.closed = True
+
+    clients: list[FailedClickHouseClient] = []
+
+    def create_client(settings: ClickHouseSettings) -> FailedClickHouseClient:
+        client = FailedClickHouseClient(settings)
+        clients.append(client)
+        return client
+
+    monkeypatch.setattr(
+        cli,
+        "load_clickhouse_settings",
+        lambda: ClickHouseSettings(password="test-password"),
+    )
+    monkeypatch.setattr(cli, "ClickHouseClient", create_client)
+
+    assert cli.main(["clickhouse", "init"]) == 1
+    assert clients[0].closed
+    assert capsys.readouterr().err == (
+        "ClickHouse schema initialization failed: schema rejected\n"
     )
 
 
