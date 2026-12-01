@@ -5,6 +5,10 @@ from stock_market_platform.historical.discovery import (
     build_ingestion_manifest,
     discover_dataset,
 )
+from stock_market_platform.historical.ingestion import (
+    HistoricalClickHouseIngestor,
+    get_ingestion_status,
+)
 from stock_market_platform.historical.models import (
     DataQualityIssue,
     DataQualityReport,
@@ -12,6 +16,8 @@ from stock_market_platform.historical.models import (
     DatasetInventory,
     DatasetManifest,
     HistoricalDailyBar,
+    HistoricalIngestionFileStatus,
+    HistoricalIngestionReport,
     NormalizedRowResult,
 )
 from stock_market_platform.historical.normalization import iter_normalized_records
@@ -26,10 +32,14 @@ __all__ = [
     "DatasetInventory",
     "DatasetManifest",
     "HistoricalDailyBar",
+    "HistoricalClickHouseIngestor",
+    "HistoricalIngestionFileStatus",
+    "HistoricalIngestionReport",
     "NormalizedRowResult",
     "analyze_dataset",
     "build_ingestion_manifest",
     "discover_dataset",
+    "get_ingestion_status",
     "iter_normalized_records",
     "write_json_report",
 ]

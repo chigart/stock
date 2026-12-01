@@ -98,12 +98,23 @@ python -m stock_market_platform
 ### Historical dataset discovery and quality
 
 Historical CSV discovery, streaming normalization, and quality-report library
-APIs are available for the locally acquired Paul Mooney Kaggle dataset. Keep
-the source files under the ignored `data/raw/` directory and review its source
-and license caveats before use. See the [historical dataset guide](docs/ingestion/historical-dataset.md)
-for the expected folder structure, schema, API examples, and known
-limitations. ClickHouse ingestion and CLI commands are not part of this
-milestone.
+APIs and a bounded ClickHouse ingestion CLI are available for the locally
+acquired Paul Mooney Kaggle dataset. Keep source files under the ignored
+`data/raw/` directory and review the source and license caveats before use.
+Initialize ClickHouse with `make clickhouse-init`, then use commands such as:
+
+```bash
+python -m stock_market_platform historical discover
+python -m stock_market_platform historical validate
+python -m stock_market_platform historical report --output data/reports/quality.json
+python -m stock_market_platform historical ingest --categories sp500 --batch-size 1000
+python -m stock_market_platform historical status
+```
+
+The importer uses ClickHouse-backed checkpoints and replay-safe source-row
+identity. See the [historical dataset guide](docs/ingestion/historical-dataset.md)
+for the expected folder structure, table schema, command options, recovery
+behavior, end-to-end workflow, and known data limitations.
 
 ### Local Spark setup
 

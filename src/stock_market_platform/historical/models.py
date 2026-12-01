@@ -1,10 +1,10 @@
 """Typed contracts for historical dataset discovery and quality reporting."""
 
-from datetime import date
+from datetime import date, datetime, timezone
 from decimal import Decimal
 from pathlib import Path
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 class HistoricalDailyBar(BaseModel):
@@ -119,3 +119,34 @@ class DataQualityReport(BaseModel):
     symbols_in_multiple_categories: dict[str, tuple[str, ...]]
     issue_counts: dict[str, int]
     symbols: dict[str, SymbolQualitySummary]
+
+
+class HistoricalIngestionReport(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    files_processed: int = Field(ge=0)
+    files_skipped: int = Field(ge=0)
+    rows_processed: int = Field(ge=0)
+    rows_inserted: int = Field(ge=0)
+    invalid_rows: int = Field(ge=0)
+    file_errors: int = Field(ge=0)
+    batches_inserted: int = Field(ge=0)
+    issue_counts: dict[str, int]
+
+
+class HistoricalIngestionFileStatus(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    dataset_root: str
+    source_file: str
+    file_fingerprint: str
+    last_source_row: int = Field(ge=0)
+    completed: bool
+    updated_at: datetime
+
+    @field_validator("updated_at")
+    @classmethod
+    def normalize_updated_at(cls, value: datetime) -> datetime:
+        if value.tzinfo is None or value.utcoffset() is None:
+            return value.replace(tzinfo=timezone.utc)
+        return value.astimezone(timezone.utc)

@@ -137,6 +137,44 @@ _MIGRATIONS = (
             """,
         ),
     ),
+    SchemaMigration(
+        version=2,
+        statements=(
+            """
+            CREATE TABLE IF NOT EXISTS `{database}`.historical_daily_bars
+            (
+                dataset_root String,
+                source_file String,
+                source_row UInt64,
+                trade_date Date,
+                symbol LowCardinality(String),
+                category LowCardinality(String),
+                open Decimal(38, 18),
+                high Decimal(38, 18),
+                low Decimal(38, 18),
+                close Decimal(38, 18),
+                volume Decimal(38, 0),
+                adjusted_close Nullable(Decimal(38, 18))
+            )
+            ENGINE = ReplacingMergeTree
+            PARTITION BY toYYYYMM(trade_date)
+            ORDER BY (trade_date, dataset_root, source_file, source_row)
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS `{database}`.historical_ingestion_checkpoints
+            (
+                dataset_root String,
+                source_file String,
+                file_fingerprint FixedString(64),
+                last_source_row UInt64,
+                completed Bool,
+                updated_at DateTime64(6, 'UTC')
+            )
+            ENGINE = ReplacingMergeTree(updated_at)
+            ORDER BY (dataset_root, source_file)
+            """,
+        ),
+    ),
 )
 
 

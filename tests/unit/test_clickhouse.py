@@ -122,19 +122,24 @@ def test_schema_initialization_creates_tables_and_is_idempotent() -> None:
     assert "market_quotes" in ddl
     assert "market_bars" in ddl
     assert "trade_aggregates_1m" in ddl
+    assert "historical_daily_bars" in ddl
+    assert "historical_ingestion_checkpoints" in ddl
+    assert "ENGINE = ReplacingMergeTree" in ddl
+    assert "source_file, source_row" in ddl
     assert "DateTime64(6, 'UTC')" in ddl
     assert "Decimal(18, 10)" in ddl
     assert "PARTITION BY toYYYYMM(event_time)" in ddl
     assert "ORDER BY (symbol, event_time, event_id)" in ddl
-    assert connection.version == 1
+    assert connection.version == 2
     assert connection.inserts == [
-        ("market_data.schema_migrations", [(1,)], ["version"])
+        ("market_data.schema_migrations", [(1,)], ["version"]),
+        ("market_data.schema_migrations", [(2,)], ["version"]),
     ]
     assert len(connection.commands) == first_command_count + 1
 
 
 def test_schema_initialization_rejects_a_newer_database_version() -> None:
-    connection = _ClickHouseConnection(version=2)
+    connection = _ClickHouseConnection(version=3)
     client = ClickHouseClient(
         ClickHouseSettings(password="test-password"),
         client=connection,
@@ -144,6 +149,24 @@ def test_schema_initialization_rejects_a_newer_database_version() -> None:
         client.initialize_schema()
 
     assert connection.inserts == []
+
+
+def test_schema_initialization_upgrades_version_one_database() -> None:
+    connection = _ClickHouseConnection(version=1)
+    client = ClickHouseClient(
+        ClickHouseSettings(password="test-password"),
+        client=connection,
+    )
+
+    client.initialize_schema()
+
+    assert connection.version == 2
+    assert connection.inserts == [
+        ("market_data.schema_migrations", [(2,)], ["version"])
+    ]
+    assert any("historical_daily_bars" in command for command in connection.commands)
+    assert not any("CREATE TABLE IF NOT EXISTS `market_data`.market_trades" in command
+                   for command in connection.commands)
 
 
 def test_schema_initialization_rejects_a_non_integer_database_version() -> None:

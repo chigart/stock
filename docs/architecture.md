@@ -124,9 +124,10 @@ logged and the process stops; it does not claim exactly-once delivery.
 Consumers that use a new group ID start at the earliest available offset,
 while existing groups resume from their committed offsets.
 
-Historical daily CSV data has a separate local Python discovery, normalization,
-and data-quality library. It preserves the raw files and row-level source
-lineage; it does not yet load historical bars into ClickHouse.
+Historical daily CSV data has a separate local discovery, normalization, and
+quality workflow. Its CLI streams normalized rows into a dedicated ClickHouse
+table with source-file/row lineage, bounded batches, and ClickHouse-backed
+checkpoints; replay is deduplicated by source-row identity.
 
 ## Planned data flow
 
@@ -135,12 +136,14 @@ through Kafka, process streaming or historical batches, and persist derived
 analytical datasets for querying. The local streaming architecture and its
 event contracts are documented, and Kafka source/sink, data-quality routing,
 one-minute trade aggregation, and ClickHouse persistence are implemented. The
-ClickHouse `MergeTree` tables are append-only; query examples deduplicate
-replayed inserts by stable event or aggregation IDs. Historical CSV discovery,
-daily-bar normalization, provenance, and quality analysis are implemented as
-local library APIs; historical ClickHouse ingestion and orchestration are not
-implemented. Raw source data should be retained where practical so processing
-can be replayed and historical backfills can be reproduced.
+ClickHouse streaming `MergeTree` tables are append-only; query examples
+deduplicate replayed inserts by stable event or aggregation IDs. Historical CSV
+discovery, daily-bar normalization, provenance, quality analysis, and ClickHouse
+ingestion are implemented as local library and CLI workflows. Historical
+ingestion is checkpointed and separate from live market-data tables;
+orchestration is not implemented. Raw source data should be retained where
+practical so processing can be replayed and historical backfills can be
+reproduced.
 
 PostgreSQL and ClickHouse have separate responsibilities: PostgreSQL is
 reserved for transactional application state, while ClickHouse is intended

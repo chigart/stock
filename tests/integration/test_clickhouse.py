@@ -1,3 +1,4 @@
+import csv
 from collections.abc import Sequence
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -10,6 +11,10 @@ from clickhouse_connect.driver.exceptions import ClickHouseError
 
 from stock_market_platform.clickhouse.client import ClickHouseClient
 from stock_market_platform.config import ClickHouseSettings
+from stock_market_platform.historical import (
+    HistoricalClickHouseIngestor,
+    discover_dataset,
+)
 from tests.infrastructure.availability import require_tcp_service
 from tests.infrastructure.config import IntegrationSettings
 
@@ -43,7 +48,8 @@ def test_clickhouse_schema_initialization_is_idempotent(
             "SELECT name FROM system.tables "
             f"WHERE database = '{settings.clickhouse_database}' "
             "AND name IN ('market_trades', 'market_quotes', 'market_bars', "
-            "'trade_aggregates_1m') ORDER BY name"
+            "'trade_aggregates_1m', 'historical_daily_bars', "
+            "'historical_ingestion_checkpoints') ORDER BY name"
         ).result_set
     except ClickHouseError as exc:
         pytest.fail(f"ClickHouse schema initialization failed: {exc}")
@@ -51,11 +57,81 @@ def test_clickhouse_schema_initialization_is_idempotent(
         client.close()
 
     assert table_names == [
+        ("historical_daily_bars",),
+        ("historical_ingestion_checkpoints",),
         ("market_bars",),
         ("market_quotes",),
         ("market_trades",),
         ("trade_aggregates_1m",),
     ]
+
+
+def test_historical_ingestion_is_idempotent_and_preserves_duplicate_source_rows(
+    integration_settings: IntegrationSettings,
+    tmp_path: Path,
+) -> None:
+    settings = integration_settings
+    require_tcp_service(
+        "ClickHouse", settings.clickhouse_host, settings.clickhouse_port
+    )
+    root = tmp_path / "historical-raw"
+    source = root / "sp500" / "AAPL.csv"
+    source.parent.mkdir(parents=True)
+    with source.open("w", encoding="utf-8", newline="") as output:
+        writer = csv.writer(output)
+        writer.writerow(
+            ("Date", "Low", "Open", "Volume", "High", "Close", "Adjusted Close")
+        )
+        writer.writerow(("02-01-2020", "9", "10", "100", "12", "11", "10.5"))
+        writer.writerow(("02-01-2020", "9", "10", "100", "12", "11", "10.5"))
+
+    client = ClickHouseClient(
+        ClickHouseSettings(
+            host=settings.clickhouse_host,
+            http_port=settings.clickhouse_port,
+            database=settings.clickhouse_database,
+            username=settings.clickhouse_user,
+            password=settings.clickhouse_password,
+        )
+    )
+    dataset_root = str(root.resolve())
+    escaped_root = dataset_root.replace("'", "''")
+    schema_initialized = False
+    try:
+        client.initialize_schema()
+        schema_initialized = True
+        ingestor = HistoricalClickHouseIngestor(client, batch_size=1)
+        inventory = discover_dataset(root)
+        first = ingestor.ingest(inventory)
+        assert first.rows_inserted == 2
+
+        client.command(
+            f"ALTER TABLE `{settings.clickhouse_database}`."
+            "historical_ingestion_checkpoints "
+            f"DELETE WHERE dataset_root = '{escaped_root}' SETTINGS mutations_sync = 1"
+        )
+        replay = ingestor.ingest(inventory)
+        assert replay.rows_inserted == 2
+
+        count = client.query(
+            f"SELECT count() FROM `{settings.clickhouse_database}`."
+            "historical_daily_bars FINAL "
+            "WHERE dataset_root = {dataset_root:String}",
+            parameters={"dataset_root": dataset_root},
+        ).result_set
+        assert count == [(2,)]
+    finally:
+        if schema_initialized:
+            client.command(
+                f"ALTER TABLE `{settings.clickhouse_database}`.historical_daily_bars "
+                f"DELETE WHERE dataset_root = '{escaped_root}'"
+            )
+            client.command(
+                f"ALTER TABLE `{settings.clickhouse_database}`."
+                "historical_ingestion_checkpoints "
+                f"DELETE WHERE dataset_root = '{escaped_root}'"
+            )
+        client.close()
 
 
 def test_clickhouse_application_user_can_create_insert_and_query(

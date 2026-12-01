@@ -76,9 +76,76 @@ for result in iter_normalized_records(inventory):
 one result per input row instead of loading the dataset into memory. Results
 and reports are Pydantic models and can also be serialized with
 `model_dump(mode="json")`. Invalid rows and file-schema problems remain
-visible as structured issues; callers decide how to route them. The discovery,
-normalization, and quality APIs do not connect to ClickHouse and do not provide
-CLI commands; those belong to later milestones.
+visible as structured issues.
+
+## ClickHouse ingestion and CLI
+
+The versioned ClickHouse schema includes `historical_daily_bars` and
+`historical_ingestion_checkpoints`, separate from the live market tables.
+Initialize the schema after starting the local services and configuring the
+ClickHouse application credentials in `.env`:
+
+```bash
+make up
+make clickhouse-init
+```
+
+The CLI defaults to `data/raw/`. Use `--root` for another dataset directory;
+`--categories`, `--symbols`, and `--files` limit processing (`--files` paths
+are relative to the selected root):
+
+```bash
+python -m stock_market_platform historical discover --root data/raw
+python -m stock_market_platform historical validate --root data/raw
+python -m stock_market_platform historical report \
+  --root data/raw --categories sp500 nasdaq --output data/reports/quality.json
+python -m stock_market_platform historical ingest \
+  --root data/raw --categories sp500 --batch-size 1000
+python -m stock_market_platform historical status --root data/raw
+```
+
+`discover` writes the inventory as JSON; `validate` writes the quality report
+and returns a nonzero exit status if rows or files are invalid. `report`
+always returns success when analysis completes, even when it reports quality
+issues. `ingest` inserts valid rows in bounded batches and reports processed,
+inserted, invalid, and file-error counts. Invalid rows are not inserted and
+make the command return nonzero; run `validate` to inspect detailed issues.
+Each command accepts `--output PATH` to write its JSON result.
+
+Historical prices and adjusted close use `Decimal(38, 18)` and volume uses
+`Decimal(38, 0)`. The ingestion table retains the dataset root, relative source
+file, and CSV row number. Its `ReplacingMergeTree` identity is
+`(trade_date, dataset_root, source_file, source_row)`: repeated imports of an
+unchanged file preserve distinct duplicate source rows while making a replay
+of each source row logically idempotent. ClickHouse replacement is asynchronous;
+queries that need immediate deduplication must read `historical_daily_bars
+FINAL`.
+
+The importer fingerprints each source file with SHA-256, streams normalized
+rows, and checkpoints the last completed source row in ClickHouse after each
+batch. If a batch insert succeeds but its checkpoint write fails, restart
+replays the batch; replacement semantics prevent logical duplicates. Completed
+files with an unchanged fingerprint are skipped. Invalid rows remain
+uncheckpointed from their first invalid row onward so subsequent runs continue
+to report them; successful rows may be replayed and are deduplicated.
+
+To run a representative local workflow, install the package, initialize
+ClickHouse, then run `discover`, `validate`, `ingest`, and `status` against the
+same selected root and filters. Unit tests cover normalization, batching,
+resume, replay, and CLI behavior; `make test-clickhouse-integration` exercises
+the versioned schema and duplicate handling against the local ClickHouse
+service.
+
+The current checkout's end-to-end run used the five available sample CSVs:
+discovery and validation found 18,880 rows with no invalid rows or file errors.
+Ingestion inserted all 18,880 rows in 21 batches; a second run skipped all
+five completed files. A ClickHouse `FINAL` query returned 18,880 logical rows
+across five files, covering 1999-11-18 through 2022-12-12. Quality analysis
+also reported 5,804 symbol/date overlaps between the `forbes2000` and `sp500`
+categories, 5,755 of which have differing bar values. These cross-category
+overlaps are reported rather than silently removed. This validates the sample,
+not the full Kaggle dataset; acquire the remaining source data before a full
+dataset run.
 
 ## Limitations and quality considerations
 
@@ -96,6 +163,10 @@ CLI commands; those belong to later milestones.
 - The CSV text can contain floating-point artifacts. Parsing preserves the
   supplied decimal text; it does not reconstruct the upstream source's
   intended precision.
+- Source files should remain immutable during ingestion. Replacing rows assumes
+  their trade date is stable because ClickHouse partitions historical bars by
+  month; if a file is revised and a row's date changes, remove the old data for
+  that dataset before reingesting it.
 - This is daily data only. It cannot reproduce intraday ordering, market
   session timestamps, or gaps in an intraday feed.
 
