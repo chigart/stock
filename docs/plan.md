@@ -1,37 +1,41 @@
-# Milestone 6 — Historical Dataset Ingestion
+# Milestone 7 — Batch Processing & Dataset Generation
 
-## Task 1 — Dataset Acquisition & Source Management
-- Use the Paul Mooney Stock Market Data Kaggle dataset as the sole source of historical market data. Data will be kept in /data/raw. For now it has real folder structure and only a few files, full dataset will be downloaded by user later.
-- Document the dataset structure, source, license, and known limitations.
+## Task 1 — Airflow Setup & Configuration
+- Introduce Apache Airflow into the local Docker Compose environment.
+- Configure Airflow services, metadata database, executor, dependencies, volumes, and environment variables.
+- Ensure Airflow can access the project code, local data directory, ClickHouse, and Spark running on the host.
+- Configure connections and credentials through environment variables.
+- Verify that Airflow can execute Python tasks and submit Spark Batch jobs.
+- Keep Airflow isolated from the production deployment.
 
-## Task 2 — Raw Storage & Dataset Discovery
-- Preserve original dataset files in a local raw-data directory without modifying source data.
-- Implement dataset discovery to identify available files, symbols, categories/exchanges, file sizes, schemas, and date ranges.
-- Generate a dataset inventory and ingestion manifest.
-- Handle the dataset's different directory structures and data categories.
-- Support selectively processing dataset subsets without requiring the entire dataset to be loaded into memory.
+## Task 2 — Spark Batch Processing Pipeline
+- Implement Spark Batch jobs to process historical market data from ClickHouse.
+- Reuse existing canonical schemas and data-quality rules where applicable.
+- Support filtering by symbols, date ranges, and dataset categories.
+- Handle missing values, duplicates, invalid OHLCV records, and inconsistent data.
+- Implement transformations required for historical market simulation, including consistent price and volume representation.
+- Optimize processing for the available local hardware and avoid unnecessary memory consumption.
 
-## Task 3 — Data Validation, Normalization & Quality Analysis
-- Implement parsing and normalization of source files into the project's canonical historical market-data schema.
-- Validate dates, OHLC relationships, volume, data types, missing values, malformed records, and duplicate records.
-- Identify inconsistencies between files and dataset categories.
-- Normalize timestamps, symbols, numeric precision, and column naming.
-- Produce data-quality statistics and reports, including symbol-level coverage and date ranges.
-- Preserve source lineage so normalized records can be traced back to their original files.
+## Task 3 — Historical Dataset Generation & Versioning
+- Generate clean, game-ready historical datasets from processed market data.
+- Define a stable output schema suitable for consumption by the trading game engine.
+- Include required metadata: symbols, date ranges, source, processing timestamp, schema version, and dataset version.
+- Implement reproducible dataset generation so the same input and configuration produce equivalent outputs.
+- Store generated datasets in a structured local directory, using an appropriate format such as Parquet.
+- Generate dataset manifests, checksums, and data-quality reports.
 
-## Task 4 — Bulk ClickHouse Ingestion
-- Implement scalable bulk ingestion of normalized historical data into ClickHouse.
-- Use the existing ClickHouse infrastructure and client integration.
-- Create dedicated historical tables, keeping historical datasets logically separated from live market data.
-- Support configurable batch sizes and avoid loading the entire dataset into memory.
-- Implement idempotent ingestion, checkpoints, retries, and recovery from interrupted processing.
-- Support ingestion of the full dataset or selected subsets.
-- Ensure ingestion can be repeated without creating unintended duplicate records.
+## Task 4 — Airflow DAGs & Workflow Orchestration
+- Create Airflow DAGs to orchestrate the historical data workflow: source availability checks, ingestion dependencies, Spark processing, validation, dataset generation, and output verification.
+- Integrate existing Milestone 6 ingestion functionality rather than reimplementing it.
+- Define task dependencies, retries, timeouts, failure handling, and execution logging.
+- Support parameterized runs for selected symbols, date ranges, and dataset versions.
+- Support manual execution, reruns, and backfills.
+- Ensure tasks are idempotent where practical and failed tasks can resume without corrupting existing datasets.
 
-## Task 5 — CLI, Testing, Documentation & End-to-End Validation
-- Provide CLI commands for dataset discovery, validation, ingestion, status reporting, and quality reports.
-- Implement unit tests for parsing, normalization, validation, and ingestion logic.
-- Add integration tests for ClickHouse ingestion and duplicate handling.
-- Validate the complete workflow using a representative dataset sample before running full ingestion.
-- Document setup, dataset acquisition, directory structure, commands, schema, quality metrics, ingestion behavior, and known dataset limitations.
-- Perform and document a full end-to-end ingestion run.
+## Task 5 — Production Export, Testing & Documentation
+- Implement a reproducible export/import workflow for transferring generated historical datasets from local ClickHouse or Parquet outputs into production ClickHouse.
+- Ensure dataset versions and metadata remain traceable after transfer.
+- Add unit tests for Spark transformations, dataset generation, and validation.
+- Add integration tests for Airflow DAG execution and ClickHouse interactions.
+- Perform an end-to-end run from historical source data to a verified game-ready dataset.
+- Document Airflow setup, DAGs, Spark jobs, dataset schemas, versioning, execution parameters, and production transfer procedures.
