@@ -35,5 +35,3 @@
 - Validate the complete workflow using a representative dataset sample before running full ingestion.
 - Document setup, dataset acquisition, directory structure, commands, schema, quality metrics, ingestion behavior, and known dataset limitations.
 - Perform and document a full end-to-end ingestion run.
-
-Start with Task 1 — Dataset Acquisition & Source Management. Implement only this task before proceeding.
