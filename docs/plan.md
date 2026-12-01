@@ -1,218 +1,39 @@
-# Milestone 5 — Analytics Storage & Integration
+# Milestone 6 — Historical Dataset Ingestion
 
-## Objective
+## Task 1 — Dataset Acquisition & Source Management
+- Use the Paul Mooney Stock Market Data Kaggle dataset as the sole source of historical market data. Data will be kept in /data/raw. For now it has real folder structure and only a few files, full dataset will be downloaded by user later.
+- Document the dataset structure, source, license, and known limitations.
 
-Integrate the existing Spark Structured Streaming pipeline with local ClickHouse to persist processed market data and analytical aggregations.
+## Task 2 — Raw Storage & Dataset Discovery
+- Preserve original dataset files in a local raw-data directory without modifying source data.
+- Implement dataset discovery to identify available files, symbols, categories/exchanges, file sizes, schemas, and date ranges.
+- Generate a dataset inventory and ingestion manifest.
+- Handle the dataset's different directory structures and data categories.
+- Support selectively processing dataset subsets without requiring the entire dataset to be loaded into memory.
 
-Implement an analytical storage layer that supports efficient querying, reliable ingestion, duplicate handling, and local development.
+## Task 3 — Data Validation, Normalization & Quality Analysis
+- Implement parsing and normalization of source files into the project's canonical historical market-data schema.
+- Validate dates, OHLC relationships, volume, data types, missing values, malformed records, and duplicate records.
+- Identify inconsistencies between files and dataset categories.
+- Normalize timestamps, symbols, numeric precision, and column naming.
+- Produce data-quality statistics and reports, including symbol-level coverage and date ranges.
+- Preserve source lineage so normalized records can be traced back to their original files.
 
-ClickHouse is used exclusively for local analytics and data processing in this milestone. Production deployment and historical dataset exports are out of scope.
+## Task 4 — Bulk ClickHouse Ingestion
+- Implement scalable bulk ingestion of normalized historical data into ClickHouse.
+- Use the existing ClickHouse infrastructure and client integration.
+- Create dedicated historical tables, keeping historical datasets logically separated from live market data.
+- Support configurable batch sizes and avoid loading the entire dataset into memory.
+- Implement idempotent ingestion, checkpoints, retries, and recovery from interrupted processing.
+- Support ingestion of the full dataset or selected subsets.
+- Ensure ingestion can be repeated without creating unintended duplicate records.
 
-## Task 1 — ClickHouse Schema & Client
+## Task 5 — CLI, Testing, Documentation & End-to-End Validation
+- Provide CLI commands for dataset discovery, validation, ingestion, status reporting, and quality reports.
+- Implement unit tests for parsing, normalization, validation, and ingestion logic.
+- Add integration tests for ClickHouse ingestion and duplicate handling.
+- Validate the complete workflow using a representative dataset sample before running full ingestion.
+- Document setup, dataset acquisition, directory structure, commands, schema, quality metrics, ingestion behavior, and known dataset limitations.
+- Perform and document a full end-to-end ingestion run.
 
-Implement ClickHouse integration infrastructure.
-
-Requirements:
-
-- Add a suitable Python ClickHouse client dependency.
-- Extend the existing configuration system.
-- Implement a reusable ClickHouse client.
-- Implement database initialization.
-- Create tables for:
-  - Processed trades
-  - Processed quotes
-  - Processed bars
-  - One-minute trade aggregations
-- Use appropriate ClickHouse table engines.
-- Design partitioning and ordering keys for time-series analytical queries.
-- Use appropriate data types, including Decimal for financial values.
-- Use UTC timestamps with clearly defined semantics.
-- Implement idempotent schema initialization.
-- Provide a mechanism for managing schema changes without destroying existing data.
-- Update `.env.example`.
-
-Database:
-
-```text
-market_data
-```
-
-Tables:
-
-```text
-market_data.market_trades
-market_data.market_quotes
-market_data.market_bars
-market_data.trade_aggregates_1m
-```
-
-Inspect the existing event schemas and Spark output schemas before designing tables. Avoid unnecessary columns and duplicated data.
-
----
-
-## Task 2 — Spark-to-ClickHouse Integration
-
-Integrate ClickHouse persistence into the existing Spark Structured Streaming application.
-
-Requirements:
-
-- Use Spark Structured Streaming `foreachBatch` or an appropriate equivalent.
-- Consume existing processed Kafka streams.
-- Persist trades, quotes, bars and one-minute aggregations into their corresponding ClickHouse tables.
-- Keep ClickHouse-specific sink logic separate from streaming transformations.
-- Reuse existing Spark configuration and event schemas.
-- Implement explicit field mapping.
-- Use batch inserts rather than individual record inserts.
-- Support configurable batch sizes.
-- Handle empty batches.
-- Avoid excessive memory usage.
-- Preserve event timestamps and financial precision.
-- Use separate checkpoint locations for independent streaming queries.
-- Ensure Spark continues running locally outside Docker Compose.
-- ClickHouse remains containerized.
-
-The resulting architecture:
-
-```text
-Kafka
-  │
-  ▼
-Spark Structured Streaming
-  │
-  ├── Processed Trades
-  ├── Processed Quotes
-  ├── Processed Bars
-  └── Trade Aggregations
-          │
-          ▼
-     ClickHouse Sink
-          │
-          ▼
-      Local ClickHouse
-```
-
-Do not duplicate existing Spark processing logic or introduce another ingestion service.
-
----
-
-## Task 3 — Reliability & Data Consistency
-
-Implement reliability mechanisms for ClickHouse ingestion.
-
-Requirements:
-
-- Retry transient ClickHouse connection and insertion errors.
-- Use bounded retries and exponential backoff.
-- Distinguish transient failures from permanent data/schema errors.
-- Ensure failed batches are not silently discarded.
-- Integrate sink failures with Spark streaming failure handling.
-- Implement and document duplicate-handling behavior.
-- Account for Spark `foreachBatch` retries and checkpoint recovery.
-- Use stable event identifiers or deterministic keys where available.
-- Evaluate suitable ClickHouse table engines and deduplication strategies.
-- Ensure analytical queries can account for potential duplicates.
-- Document actual delivery guarantees.
-- Do not claim exactly-once delivery without proving it.
-- Support graceful shutdown and restart recovery.
-- Ensure checkpoint persistence.
-
-Review the interaction between Spark checkpoints and ClickHouse inserts. They are not an atomic transaction, so the implementation must explicitly account for batch retries and potential duplicate writes.
-
----
-
-## Task 4 — Analytical Queries & Testing
-
-Implement reusable analytical SQL queries and comprehensive integration tests.
-
-### Analytical queries
-
-Create SQL examples for:
-
-- Latest trade per symbol.
-- Latest quote per symbol.
-- Latest bar per symbol.
-- Trades within a specified time range.
-- Price and volume statistics by symbol.
-- One-minute VWAP.
-- Trade counts by symbol.
-- Highest-volume symbols.
-- Price range over a specified period.
-
-Store query examples in:
-
-```text
-docs/analytics/queries/
-```
-
-### Testing
-
-Implement:
-
-- Unit tests for configuration, event mapping, type conversion and batch formatting.
-- Tests for retry and failure handling.
-- ClickHouse integration tests for database and table initialization.
-- Insert and query tests for all four datasets.
-- Spark-to-ClickHouse integration tests using local Kafka and ClickHouse.
-- Duplicate batch tests.
-- Checkpoint recovery tests.
-- Failure tests for unavailable ClickHouse and insertion errors.
-
-Use synthetic data and deterministic test fixtures. No external market data API credentials should be required.
-
-Verify the correctness of financial calculations and stored data types.
-
----
-
-## Task 5 — CLI, Documentation & End-to-End Validation
-
-Integrate the functionality into the existing application and operational workflow.
-
-Requirements:
-
-- Extend the existing CLI to support ClickHouse initialization where appropriate.
-- Ensure the existing streaming command can run the complete pipeline, including ClickHouse persistence.
-- Avoid duplicating existing CLI commands or scripts.
-- Provide convenient Makefile targets where appropriate.
-- Document ClickHouse architecture, schemas, table engines, partitioning, ordering keys, ingestion, retry behavior, duplicate handling and checkpoints.
-- Update the main README with setup, initialization, running the pipeline, querying data and troubleshooting.
-- Update the architecture diagram.
-
-Perform an end-to-end validation:
-
-```text
-Synthetic Event Generator
-        │
-        ▼
-Kafka
-        │
-        ▼
-Spark Structured Streaming
-        │
-        ├── Validation
-        ├── Deduplication
-        ├── Event-Time Processing
-        └── Aggregation
-        │
-        ▼
-ClickHouse
-        │
-        ▼
-Analytical SQL Queries
-```
-
-Verify:
-
-1. Infrastructure starts successfully.
-2. ClickHouse schema initializes correctly.
-3. Streaming application starts.
-4. Synthetic events are produced.
-5. Events are processed and persisted.
-6. All four tables contain expected records.
-7. Analytical queries return correct results.
-8. Spark can restart using existing checkpoints.
-9. Failure and duplicate handling behave as documented.
-10. The full test suite passes.
-
-Report implemented functionality, files changed, tests executed, results and known limitations.
-
----
+Start with Task 1 — Dataset Acquisition & Source Management. Implement only this task before proceeding.
