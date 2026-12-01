@@ -159,6 +159,7 @@ ENV/
 env.bak/
 venv.bak/
 /data/checkpoints/
+/data/reports/
 
 # Conda environments
 conda-meta/

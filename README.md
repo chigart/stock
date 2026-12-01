@@ -95,6 +95,16 @@ start Kafka with `make up`, then run:
 python -m stock_market_platform
 ```
 
+### Historical dataset discovery and quality
+
+Historical CSV discovery, streaming normalization, and quality-report library
+APIs are available for the locally acquired Paul Mooney Kaggle dataset. Keep
+the source files under the ignored `data/raw/` directory and review its source
+and license caveats before use. See the [historical dataset guide](docs/ingestion/historical-dataset.md)
+for the expected folder structure, schema, API examples, and known
+limitations. ClickHouse ingestion and CLI commands are not part of this
+milestone.
+
 ### Local Spark setup
 
 Spark is an optional dependency and runs in local mode in the Python process.

@@ -124,6 +124,10 @@ logged and the process stops; it does not claim exactly-once delivery.
 Consumers that use a new group ID start at the earliest available offset,
 while existing groups resume from their committed offsets.
 
+Historical daily CSV data has a separate local Python discovery, normalization,
+and data-quality library. It preserves the raw files and row-level source
+lineage; it does not yet load historical bars into ClickHouse.
+
 ## Planned data flow
 
 The intended pipeline is to ingest market events, preserve and publish them
@@ -132,10 +136,11 @@ analytical datasets for querying. The local streaming architecture and its
 event contracts are documented, and Kafka source/sink, data-quality routing,
 one-minute trade aggregation, and ClickHouse persistence are implemented. The
 ClickHouse `MergeTree` tables are append-only; query examples deduplicate
-replayed inserts by stable event or aggregation IDs. Orchestration and
-historical batch processing are not implemented. Raw source data should be
-retained where practical so processing can be replayed and historical backfills
-can be reproduced.
+replayed inserts by stable event or aggregation IDs. Historical CSV discovery,
+daily-bar normalization, provenance, and quality analysis are implemented as
+local library APIs; historical ClickHouse ingestion and orchestration are not
+implemented. Raw source data should be retained where practical so processing
+can be replayed and historical backfills can be reproduced.
 
 PostgreSQL and ClickHouse have separate responsibilities: PostgreSQL is
 reserved for transactional application state, while ClickHouse is intended
