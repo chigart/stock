@@ -24,6 +24,6 @@ clickhouse-client \
         ALTER USER \`$CLICKHOUSE_APP_USER\`
             IDENTIFIED WITH sha256_password BY '$escaped_password';
         REVOKE ALL ON *.* FROM \`$CLICKHOUSE_APP_USER\`;
-        GRANT SELECT, INSERT, CREATE TABLE
+        GRANT SELECT, INSERT, CREATE TABLE, ALTER TABLE
             ON \`$CLICKHOUSE_DB\`.* TO \`$CLICKHOUSE_APP_USER\`;
     "

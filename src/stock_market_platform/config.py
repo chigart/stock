@@ -15,6 +15,7 @@ _SPARK_DURATION_PATTERN = re.compile(
 )
 _SPARK_MEMORY_PATTERN = re.compile(r"^[1-9]\d*[kmg]$", re.IGNORECASE)
 _SPARK_LOCAL_MASTER_PATTERN = re.compile(r"^local(?:\[(?:\*|\d+(?:,\d+)?)\])?$")
+_DATABASE_IDENTIFIER_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
 def _load_environment(environment: Mapping[str, str] | None) -> dict[str, str]:
@@ -62,6 +63,25 @@ class KafkaSettings(BaseModel):
             "session.timeout.ms": self.session_timeout_ms,
             "max.poll.interval.ms": self.max_poll_interval_ms,
         }
+
+
+class ClickHouseSettings(BaseModel):
+    model_config = ConfigDict(frozen=True, str_strip_whitespace=True)
+
+    host: str = Field(default="localhost", min_length=1)
+    http_port: int = Field(default=8123, ge=1, le=65535)
+    database: str = Field(default="market_data", min_length=1)
+    username: str = Field(default="stock_app", min_length=1)
+    password: str = Field(min_length=1, repr=False)
+    connect_timeout_seconds: int = Field(default=5, ge=1)
+    send_receive_timeout_seconds: int = Field(default=10, ge=1)
+
+    @field_validator("database")
+    @classmethod
+    def validate_database_identifier(cls, value: str) -> str:
+        if not _DATABASE_IDENTIFIER_PATTERN.fullmatch(value):
+            raise ValueError("ClickHouse database must be a simple SQL identifier")
+        return value
 
 
 class SparkSettings(BaseModel):
@@ -163,6 +183,21 @@ def load_settings(
         group_id=dotenv_environment.get(
             "KAFKA_CONSUMER_GROUP_ID", "stock-market-platform"
         ),
+    )
+
+
+def load_clickhouse_settings(
+    environment: Mapping[str, str] | None = None,
+) -> ClickHouseSettings:
+    values = _load_environment(environment)
+    return ClickHouseSettings.model_validate(
+        {
+            "host": values.get("CLICKHOUSE_HOST", "localhost"),
+            "http_port": values.get("CLICKHOUSE_HTTP_PORT", "8123"),
+            "database": values.get("CLICKHOUSE_DATABASE", "market_data"),
+            "username": values.get("CLICKHOUSE_APP_USER", "stock_app"),
+            "password": values.get("CLICKHOUSE_APP_PASSWORD"),
+        }
     )
 
 

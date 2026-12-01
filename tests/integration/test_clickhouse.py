@@ -4,10 +4,51 @@ import clickhouse_connect
 import pytest
 from clickhouse_connect.driver.exceptions import ClickHouseError
 
+from stock_market_platform.clickhouse.client import ClickHouseClient
+from stock_market_platform.config import ClickHouseSettings
 from tests.infrastructure.availability import require_tcp_service
 from tests.infrastructure.config import IntegrationSettings
 
 pytestmark = pytest.mark.integration
+
+
+def test_clickhouse_schema_initialization_is_idempotent(
+    integration_settings: IntegrationSettings,
+) -> None:
+    settings = integration_settings
+    require_tcp_service(
+        "ClickHouse", settings.clickhouse_host, settings.clickhouse_port
+    )
+    client = ClickHouseClient(
+        ClickHouseSettings(
+            host=settings.clickhouse_host,
+            http_port=settings.clickhouse_port,
+            database=settings.clickhouse_database,
+            username=settings.clickhouse_user,
+            password=settings.clickhouse_password,
+        )
+    )
+
+    try:
+        client.initialize_schema()
+        client.initialize_schema()
+        table_names = client.query(
+            "SELECT name FROM system.tables "
+            f"WHERE database = '{settings.clickhouse_database}' "
+            "AND name IN ('market_trades', 'market_quotes', 'market_bars', "
+            "'trade_aggregates_1m') ORDER BY name"
+        ).result_set
+    except ClickHouseError as exc:
+        pytest.fail(f"ClickHouse schema initialization failed: {exc}")
+    finally:
+        client.close()
+
+    assert table_names == [
+        ("market_bars",),
+        ("market_quotes",),
+        ("market_trades",),
+        ("trade_aggregates_1m",),
+    ]
 
 
 def test_clickhouse_application_user_can_create_insert_and_query(

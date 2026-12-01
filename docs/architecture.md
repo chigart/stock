@@ -85,7 +85,9 @@ Spark Structured Streaming
 
 Trade analytics are computed from the validated, deduplicated canonical trade
 stream, independently of the processed-event output topic. ClickHouse
-integration remains a future milestone.
+now has an idempotently initialized, versioned schema for processed trades,
+quotes, bars, and one-minute trade aggregates. Spark persistence to those
+tables remains a later milestone.
 
 See the [ingestion architecture](ingestion/architecture.md) for provider
 responsibilities and topic flow, and [market-data limitations](ingestion/data-limitations.md)

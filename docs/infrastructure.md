@@ -50,7 +50,7 @@ never commit it or put real credentials in documentation.
 | `KAFKA_INTERNAL_LISTENER`, `KAFKA_EXTERNAL_LISTENER` | Kafka advertised addresses for Compose clients and host clients |
 | `KAFKA_BROKER_ID`, `KAFKA_CLUSTER_ID`, `KAFKA_CONTROLLER_QUORUM_VOTERS` | Single-node KRaft identity and controller configuration |
 | `CLICKHOUSE_HOST`, `CLICKHOUSE_HTTP_PORT`, `CLICKHOUSE_NATIVE_PORT` | Host connection settings |
-| `CLICKHOUSE_DATABASE` | Application database |
+| `CLICKHOUSE_DATABASE` | ClickHouse analytics database (`market_data`) |
 | `CLICKHOUSE_USER`, `CLICKHOUSE_PASSWORD` | Bootstrap account used during server initialization |
 | `CLICKHOUSE_APP_USER`, `CLICKHOUSE_APP_PASSWORD` | Restricted application/test account |
 | `POSTGRES_HOST`, `POSTGRES_PORT` | Host connection settings |
@@ -200,18 +200,50 @@ headroom for the server process and other containers on the host.
 `CLICKHOUSE_USER` and `CLICKHOUSE_PASSWORD` are initialization credentials;
 do not use them in application connections. The initialization script creates
 the application account from `CLICKHOUSE_APP_USER` and
-`CLICKHOUSE_APP_PASSWORD`, granting only `SELECT`, `INSERT`, and `CREATE TABLE`
-on `CLICKHOUSE_DATABASE`. The health check authenticates as that application
-account and runs `SELECT 1`.
+`CLICKHOUSE_APP_PASSWORD`, granting only `SELECT`, `INSERT`, `CREATE TABLE`,
+and `ALTER TABLE` on `CLICKHOUSE_DATABASE`. The health check authenticates as
+that application account and runs `SELECT 1`.
 
 The image runs initialization scripts only when it initializes an empty data
-volume. The ClickHouse initialization script is safe to run again after
-changing credentials or permissions:
+volume. ClickHouse schema creation is versioned and additive. After the
+database exists, initialize its tables with the application client:
+
+```python
+from stock_market_platform.clickhouse.client import ClickHouseClient
+from stock_market_platform.config import load_clickhouse_settings
+
+client = ClickHouseClient(load_clickhouse_settings())
+try:
+    client.initialize_schema()
+finally:
+    client.close()
+```
+
+The schema creates `market_data.market_trades`, `market_data.market_quotes`,
+`market_data.market_bars`, and `market_data.trade_aggregates_1m` as `MergeTree`
+tables. Event-time and window timestamps use `DateTime64(6, 'UTC')`; financial
+values use decimal types. Tables are partitioned by event/window month and
+ordered by symbol and time for time-series queries. Each initialization applies
+only unapplied migrations recorded in `market_data.schema_migrations`; future
+schema changes must be new additive migrations, not edits that drop or recreate
+existing tables. `MergeTree` is append-oriented and does not itself deduplicate
+replayed records.
+
+The checked-in configuration uses `CLICKHOUSE_DATABASE=market_data`. To
+transition an existing local volume configured with a different database,
+update only `CLICKHOUSE_DATABASE` in `.env`, then recreate the ClickHouse
+container and rerun the bootstrap script. The old database and its data remain
+in the named volume:
 
 ```bash
+docker compose --env-file .env -f infrastructure/docker-compose.yml up -d clickhouse
 docker compose -f infrastructure/docker-compose.yml exec clickhouse \
   /docker-entrypoint-initdb.d/01-create-app-user.sh
 ```
+
+The script creates the configured database if absent and reapplies the
+application-user grants; it does not remove existing databases. Then run the
+Python schema initialization above to create the analytics tables.
 
 The HTTP and native ports are bound to the local host only. Connect from the
 host through `localhost:8123` or `localhost:9000`, and from other Compose

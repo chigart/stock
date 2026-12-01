@@ -13,7 +13,7 @@ def complete_environment() -> dict[str, str]:
         "KAFKA_BOOTSTRAP_SERVERS": "localhost:19092",
         "CLICKHOUSE_HOST": "127.0.0.1",
         "CLICKHOUSE_HTTP_PORT": "18123",
-        "CLICKHOUSE_DATABASE": "stock_market",
+        "CLICKHOUSE_DATABASE": "market_data",
         "CLICKHOUSE_APP_USER": "stock_app",
         "CLICKHOUSE_APP_PASSWORD": uuid4().hex,
         "POSTGRES_HOST": "127.0.0.1",
