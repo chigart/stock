@@ -220,6 +220,20 @@ not remove the underlying replayed rows.
 
 ### Querying ClickHouse
 
+With the services running (`make up`), open the ClickHouse HTTP landing page at
+[http://localhost:8123/](http://localhost:8123/) to find its built-in UIs:
+
+- [Play](http://localhost:8123/play) — lightweight web SQL interface.
+- [SQL Console](http://localhost:8123/ui) — interface for running queries and
+  exploring data (experimental).
+- [Dashboards](http://localhost:8123/dashboard) — built-in dashboards.
+- [ClickStack](http://localhost:8123/clickstack) — observability UI for logs,
+  traces, and metrics.
+
+The SQL interfaces use ClickHouse credentials from your local `.env`
+(`CLICKHOUSE_USER` and `CLICKHOUSE_PASSWORD`). If you changed
+`CLICKHOUSE_HTTP_PORT`, use that port instead of `8123`.
+
 Reusable queries for latest trades/quotes/bars, time-range trades, price and
 volume statistics, one-minute VWAP, trade counts, highest-volume symbols, and
 period price ranges are in [`docs/analytics/queries/`](docs/analytics/queries/).
