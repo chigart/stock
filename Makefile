@@ -1,13 +1,14 @@
 .DEFAULT_GOAL := help
 
-KAFKA_COMPOSE := docker compose --env-file .env -f infrastructure/docker-compose.yml
+KAFKA_COMPOSE := PROJECT_ROOT_HOST=$(CURDIR) AIRFLOW_UID=$(shell id -u) docker compose --env-file .env -f infrastructure/docker-compose.yml
 
 .PHONY: help up down status logs logs-kafka logs-clickhouse logs-postgres reset validate \
 	kafka-topics-init kafka-topics-list kafka-topics-describe kafka-produce \
 	kafka-consume ingest-alpaca ingest-alpaca-test ingest-alpaca-dry-run \
 	clickhouse-init stream-start stream-status stream-stop test-unit test-integration \
 	test-clickhouse-integration test-ingestion test-spark test-spark-integration \
-	lint spark-setup
+	lint spark-setup spark-standalone-start spark-standalone-status \
+	spark-standalone-stop airflow-up airflow-down
 
 help: ## Show available targets
 	@awk 'BEGIN {FS = ":.*##"} /^[a-zA-Z0-9_-]+:.*##/ {printf "  %-20s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -39,13 +40,34 @@ reset: ## Destructively remove infrastructure data after confirmation
 validate: ## Validate the Compose configuration
 	@docker compose --env-file .env -f infrastructure/docker-compose.yml config --quiet
 
-spark-setup: ## Install OpenJDK 17 and Spark dependencies (Ubuntu/Debian)
-	@sudo apt-get update
-	@sudo apt-get install -y openjdk-17-jdk
-	@sudo update-alternatives --set java /usr/lib/jvm/java-17-openjdk-$$(dpkg --print-architecture)/bin/java
-	@sudo update-alternatives --set javac /usr/lib/jvm/java-17-openjdk-$$(dpkg --print-architecture)/bin/javac
-	@python3 -m venv .venv
-	@.venv/bin/python -m pip install -e ".[spark]"
+spark-setup: ## Install Java and the Python 3.11 host Spark environment (Ubuntu/Debian)
+	@sudo -A apt-get update
+	@sudo -A apt-get install -y openjdk-17-jdk
+	@sudo -A update-alternatives --set java /usr/lib/jvm/java-17-openjdk-$$(dpkg --print-architecture)/bin/java
+	@sudo -A update-alternatives --set javac /usr/lib/jvm/java-17-openjdk-$$(dpkg --print-architecture)/bin/javac
+	@python3.11 -m venv .venv-spark
+	@.venv-spark/bin/python -m pip install -e ".[spark]"
+
+spark-standalone-start: ## Start the local host Spark Standalone master and worker
+	@./scripts/spark-standalone.sh start
+
+spark-standalone-status: ## Check the local host Spark Standalone master and worker
+	@./scripts/spark-standalone.sh status
+
+spark-standalone-stop: ## Stop the local host Spark Standalone master and worker
+	@./scripts/spark-standalone.sh stop
+
+airflow-up: ## Start Airflow and its host Spark Standalone integration
+	@./scripts/check-airflow-config.sh
+	@$(MAKE) up
+	@$(KAFKA_COMPOSE) exec -T postgres /docker-entrypoint-initdb.d/01-create-app-user.sh
+	@./scripts/spark-standalone.sh start
+	@$(KAFKA_COMPOSE) --profile airflow up -d airflow-init airflow-api-server airflow-scheduler airflow-dag-processor airflow-triggerer
+	@$(KAFKA_COMPOSE) --profile airflow ps airflow-api-server airflow-scheduler airflow-dag-processor airflow-triggerer
+
+airflow-down: ## Stop Airflow and the host Spark Standalone services
+	@$(KAFKA_COMPOSE) --profile airflow stop airflow-api-server airflow-scheduler airflow-dag-processor airflow-triggerer airflow-init
+	@./scripts/spark-standalone.sh stop
 
 kafka-topics-init: ## Create and verify the required Kafka topics
 	@python -m stock_market_platform topics init

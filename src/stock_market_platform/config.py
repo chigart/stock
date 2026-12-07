@@ -14,7 +14,9 @@ _SPARK_DURATION_PATTERN = re.compile(
     re.IGNORECASE,
 )
 _SPARK_MEMORY_PATTERN = re.compile(r"^[1-9]\d*[kmg]$", re.IGNORECASE)
-_SPARK_LOCAL_MASTER_PATTERN = re.compile(r"^local(?:\[(?:\*|\d+(?:,\d+)?)\])?$")
+_SPARK_MASTER_PATTERN = re.compile(
+    r"^(?:local(?:\[(?:\*|\d+(?:,\d+)?)\])?|spark://[A-Za-z0-9._-]+:\d+)$"
+)
 _DATABASE_IDENTIFIER_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
@@ -119,9 +121,12 @@ class SparkSettings(BaseModel):
 
     @field_validator("master")
     @classmethod
-    def validate_local_master(cls, value: str) -> str:
-        if not _SPARK_LOCAL_MASTER_PATTERN.fullmatch(value):
-            raise ValueError("Spark master must use local mode, such as 'local[2]'")
+    def validate_master(cls, value: str) -> str:
+        if not _SPARK_MASTER_PATTERN.fullmatch(value):
+            raise ValueError(
+                "Spark master must use local mode or a Spark Standalone URL, "
+                "such as 'local[2]' or 'spark://host:7077'"
+            )
         return value
 
     @field_validator("checkpoint_dir", mode="before")

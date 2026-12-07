@@ -41,6 +41,9 @@ def test_spark_settings_defaults_and_environment_values() -> None:
     assert settings.kafka_starting_offsets == '{"market.trades":{"0":12,"1":-2}}'
     assert settings.watermark_delay == "5 minutes"
     assert settings.trigger_interval == "1 second"
+    assert SparkSettings(master="spark://host.docker.internal:7077").master == (
+        "spark://host.docker.internal:7077"
+    )
 
 
 @pytest.mark.parametrize(

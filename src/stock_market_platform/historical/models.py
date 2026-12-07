@@ -148,6 +148,22 @@ class HistoricalLayerReport(BaseModel):
     duplicate_rows: int = Field(default=0, ge=0)
 
 
+class GoldDatasetReport(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    dataset: str
+    relative_path: str
+    rows_written: int = Field(ge=0)
+    sha256: str = Field(min_length=64, max_length=64)
+    schema_version: str
+
+
+class GoldExportReport(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    datasets: tuple[GoldDatasetReport, ...]
+
+
 class HistoricalPipelineReport(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -155,6 +171,7 @@ class HistoricalPipelineReport(BaseModel):
     silver: HistoricalLayerReport
     warehouse: HistoricalLayerReport
     marts: tuple[str, ...]
+    gold: tuple[GoldDatasetReport, ...] = ()
 
 
 class HistoricalIngestionFileStatus(BaseModel):

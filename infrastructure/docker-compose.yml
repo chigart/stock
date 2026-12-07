@@ -81,6 +81,9 @@ services:
       POSTGRES_APP_DB: ${POSTGRES_DATABASE:?POSTGRES_DATABASE is required}
       POSTGRES_APP_USER: ${POSTGRES_APP_USER:?POSTGRES_APP_USER is required}
       POSTGRES_APP_PASSWORD: ${POSTGRES_APP_PASSWORD:?POSTGRES_APP_PASSWORD is required}
+      AIRFLOW_DB_NAME: ${AIRFLOW_DB_NAME:-}
+      AIRFLOW_DB_USER: ${AIRFLOW_DB_USER:-}
+      AIRFLOW_DB_PASSWORD: ${AIRFLOW_DB_PASSWORD:-}
       TZ: ${TZ:-UTC}
     ports:
       - "127.0.0.1:${POSTGRES_PORT:?POSTGRES_PORT is required}:5432"
@@ -102,11 +105,170 @@ services:
       retries: 10
       start_period: 30s
 
+  airflow-init:
+    profiles:
+      - airflow
+    user: "${AIRFLOW_UID:-50000}:0"
+    build:
+      context: ./airflow
+      dockerfile: Dockerfile
+    environment: &airflow-environment
+      AIRFLOW__CORE__EXECUTOR: LocalExecutor
+      AIRFLOW__CORE__AUTH_MANAGER: airflow.providers.fab.auth_manager.fab_auth_manager.FabAuthManager
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+      AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "true"
+      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN_CMD: /opt/airflow/airflow-db-url.sh
+      AIRFLOW__CORE__FERNET_KEY: ${AIRFLOW_FERNET_KEY:-}
+      AIRFLOW__CORE__EXECUTION_API_SERVER_URL: http://airflow-api-server:8080/execution/
+      AIRFLOW__API_AUTH__JWT_SECRET: ${AIRFLOW_API_JWT_SECRET:-}
+      AIRFLOW__SCHEDULER__ENABLE_HEALTH_CHECK: "true"
+      AIRFLOW_ADMIN_USER: ${AIRFLOW_ADMIN_USER:-}
+      AIRFLOW_ADMIN_PASSWORD: ${AIRFLOW_ADMIN_PASSWORD:-}
+      AIRFLOW_ADMIN_EMAIL: ${AIRFLOW_ADMIN_EMAIL:-}
+      AIRFLOW_ADMIN_FIRSTNAME: ${AIRFLOW_ADMIN_FIRSTNAME:-Local}
+      AIRFLOW_ADMIN_LASTNAME: ${AIRFLOW_ADMIN_LASTNAME:-Admin}
+      AIRFLOW_DB_NAME: ${AIRFLOW_DB_NAME:-}
+      AIRFLOW_DB_USER: ${AIRFLOW_DB_USER:-}
+      AIRFLOW_DB_PASSWORD: ${AIRFLOW_DB_PASSWORD:-}
+      CLICKHOUSE_HOST: clickhouse
+      CLICKHOUSE_HTTP_PORT: "8123"
+      CLICKHOUSE_DATABASE: ${CLICKHOUSE_DATABASE:?CLICKHOUSE_DATABASE is required}
+      CLICKHOUSE_APP_USER: ${CLICKHOUSE_APP_USER:?CLICKHOUSE_APP_USER is required}
+      CLICKHOUSE_APP_PASSWORD: ${CLICKHOUSE_APP_PASSWORD:?CLICKHOUSE_APP_PASSWORD is required}
+      DATA_LAKE_ROOT: ${PROJECT_ROOT_HOST:-/workspace/stock}/data
+      PYTHONPATH: /opt/stock/src
+      SPARK_MASTER: spark://host.docker.internal:7077
+      SPARK_DRIVER_MEMORY: 2g
+      SPARK_SHUFFLE_PARTITIONS: "4"
+      AIRFLOW_CONN_SPARK_DEFAULT: '{"conn_type":"spark","host":"spark://host.docker.internal:7077"}'
+      SPARK_STANDALONE_MASTER: spark://host.docker.internal:7077
+      SPARK_DRIVER_HOST: ${AIRFLOW_SPARK_DRIVER_IP:-172.29.240.10}
+      TZ: ${TZ:-UTC}
+    volumes: &airflow-volumes
+      - ./airflow/airflow-db-url.sh:/opt/airflow/airflow-db-url.sh:ro
+      - ./airflow/airflow-init.py:/opt/airflow/airflow-init.py:ro
+      - ../src:/opt/stock/src:ro
+      - ../data:${PROJECT_ROOT_HOST:-/workspace/stock}/data
+      - airflow_logs:/opt/airflow/logs
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - infrastructure
+    command: ["python", "/opt/airflow/airflow-init.py"]
+    restart: "no"
+    mem_limit: 768m
+
+  airflow-api-server:
+    profiles:
+      - airflow
+    user: "${AIRFLOW_UID:-50000}:0"
+    build:
+      context: ./airflow
+      dockerfile: Dockerfile
+    environment: *airflow-environment
+    volumes: *airflow-volumes
+    depends_on:
+      airflow-init:
+        condition: service_completed_successfully
+    ports:
+      - "127.0.0.1:${AIRFLOW_API_PORT:-8080}:8080"
+    networks:
+      - infrastructure
+    command: api-server
+    restart: unless-stopped
+    mem_limit: 768m
+    healthcheck:
+      test:
+        ["CMD", "curl", "--fail", "http://localhost:8080/api/v2/monitor/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+
+  airflow-scheduler:
+    profiles:
+      - airflow
+    user: "${AIRFLOW_UID:-50000}:0"
+    build:
+      context: ./airflow
+      dockerfile: Dockerfile
+    environment: *airflow-environment
+    volumes: *airflow-volumes
+    depends_on:
+      airflow-init:
+        condition: service_completed_successfully
+      airflow-api-server:
+        condition: service_healthy
+      clickhouse:
+        condition: service_healthy
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      infrastructure: {}
+      airflow_spark:
+        ipv4_address: ${AIRFLOW_SPARK_DRIVER_IP:-172.29.240.10}
+    command: scheduler
+    restart: unless-stopped
+    mem_limit: 1536m
+
+  airflow-dag-processor:
+    profiles:
+      - airflow
+    user: "${AIRFLOW_UID:-50000}:0"
+    build:
+      context: ./airflow
+      dockerfile: Dockerfile
+    environment: *airflow-environment
+    volumes: *airflow-volumes
+    depends_on:
+      airflow-init:
+        condition: service_completed_successfully
+    networks:
+      - infrastructure
+    command: dag-processor
+    restart: unless-stopped
+    mem_limit: 768m
+
+  airflow-triggerer:
+    profiles:
+      - airflow
+    user: "${AIRFLOW_UID:-50000}:0"
+    build:
+      context: ./airflow
+      dockerfile: Dockerfile
+    environment: *airflow-environment
+    volumes: *airflow-volumes
+    depends_on:
+      airflow-init:
+        condition: service_completed_successfully
+    networks:
+      - infrastructure
+    command: triggerer
+    restart: unless-stopped
+    mem_limit: 512m
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          'airflow jobs check --job-type TriggererJob --hostname "$${HOSTNAME}"',
+        ]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+
 networks:
   infrastructure:
     driver: bridge
+  airflow_spark:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: ${AIRFLOW_SPARK_SUBNET:-172.29.240.0/24}
 
 volumes:
   kafka_data:
   clickhouse_data:
   postgres_data:
+  airflow_logs:

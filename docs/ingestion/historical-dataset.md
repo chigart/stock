@@ -85,7 +85,7 @@ copied. Generated data is ignored by Git.
 | Raw | `data/raw/` | Immutable source archives and extracted CSVs |
 | Bronze | `data/bronze/` | One source CSV row per Parquet row, with exact source header/value arrays |
 | Silver | `data/silver/` | Valid canonical OHLCV rows with source lineage and instrument keys |
-| Gold | Not materialized | Add curated Parquet products only for a concrete reusable-data consumer |
+| Gold | `data/gold/` | Versioned analytical and game-ready Parquet products with manifest/checksums |
 | Core | ClickHouse | Conformed instrument/date dimensions and daily-bar fact |
 | Marts | ClickHouse | Daily market performance, instrument performance, and daily trading volume |
 
@@ -97,10 +97,13 @@ in atomic manifests. Parquet writes use bounded batches and temporary files
 that are atomically finalized. Re-running an unchanged file, schema, and
 sample selection skips completed output.
 
-Silver validates required fields, numeric values, positive prices,
+Spark Silver validates required fields, numeric values, positive prices,
 nonnegative whole-share volume, OHLC relationships, and row widths. Invalid
 records are excluded from Silver and counted by issue code in its manifest.
-Prices and adjusted close use `Decimal(76,38)`; volume uses `Decimal(38,0)`.
+Silver preserves source numeric values as strings so Spark's floating-point
+evaluation does not alter source precision. The ClickHouse loader parses
+these values as decimal; Core prices and adjusted close use `Decimal(76,38)`
+and volume uses `Decimal(38,0)`.
 Instrument keys are stable hashes of source dataset, category, and symbol.
 The exchange dimension is known only for the NASDAQ/NYSE source categories;
 delisted records are not assigned an inferred exchange.
@@ -147,6 +150,80 @@ These are descriptive source-derived metrics, not adjusted total returns or
 investment recommendations. The source's adjusted-close methodology and
 point-in-time universe are not independently verified.
 
+## Gold exports
+
+`historical gold` exports one or more products from the ClickHouse warehouse
+to `data/gold/` (or the selected `DATA_LAKE_ROOT`). Parquet schemas are version
+`1.0`; the versioned paths, stable column order/types, source table, row count,
+selection filters, metric semantics, and SHA-256 checksums are recorded in
+`data/gold/manifest.json`. Writes use ClickHouse row-block streaming and
+temporary files so the full result is not loaded into Python memory and
+incomplete files are not published.
+
+| Dataset | Source | Grain and contents |
+|---|---|---|
+| `daily_market_performance` | `mart_daily_market_performance_yearly` | Source/category/session, instrument and advance/decline counts, average intraday return, total volume, dollar volume |
+| `instrument_performance` | `mart_instrument_performance` | Source-qualified instrument, observed period, first/last prices, full-period return, trading days, volume, highest/lowest price |
+| `daily_trading_volume` | `mart_daily_trading_volume_yearly` | Source-qualified instrument/session, share volume, dollar volume |
+| `game_daily_bars` | `core_fact_daily_bars_yearly` | Session, stable instrument key, source/category/symbol, OHLC, adjusted close, volume |
+
+Game bars are ordered by source-qualified instrument and session and retain
+source identity; they do not infer ticker changes, corporate actions, or a
+point-in-time universe. `adjusted_close` is nullable. Monetary fields retain
+the ClickHouse decimal precision, while volume is a whole-number decimal.
+`start_date` and `end_date` are inclusive for daily datasets. Instrument
+performance metrics are full-period mart values; those dates select
+instruments whose observed first/last range overlaps the requested interval.
+The daily market mart is already aggregated by source/category/date and cannot
+apply a symbol filter. When symbols are requested, the manifest records that
+the daily-market product did not apply that filter.
+
+Export all products, or choose products and filters:
+
+```bash
+python -m stock_market_platform historical gold \
+  --lake-root data --datasets game_daily_bars daily_trading_volume \
+  --symbols AAPL MSFT --start-date 2010-01-01 --end-date 2020-12-31
+```
+
+The full `historical run` flow exports all Gold products by default. To limit
+products in a complete run, use `--gold-datasets` followed by dataset names.
+
+### Portable ClickHouse handoff
+
+Gold generation is local and does not connect to or deploy into a remote
+database. Before transferring a selected Parquet file, verify it against the
+manifest:
+
+```bash
+python - <<'PY'
+import hashlib
+import json
+from pathlib import Path
+
+root = Path("data/gold")
+manifest = json.loads((root / "manifest.json").read_text())
+for dataset in manifest["datasets"]:
+    path = root / dataset["relative_path"]
+    digest = hashlib.file_digest(path.open("rb"), "sha256").hexdigest()
+    if digest != dataset["sha256"]:
+        raise SystemExit(f"Checksum mismatch: {path}")
+print("Gold Parquet checksums verified")
+PY
+```
+
+Transfer only the requested Parquet file and its manifest entry through the
+approved file-transfer process. On the target ClickHouse instance, create a
+table with the matching schema and load the Parquet file using
+`clickhouse-client --query="INSERT INTO <table> FORMAT Parquet" < file.parquet`.
+For example, the `game_daily_bars` table should use a `Date` trade date,
+`FixedString(64)` instrument key, `String` source/symbol/category fields,
+`Decimal(76,38)` prices, nullable adjusted close, and `Decimal(38,0)` volume;
+partition by year and order by `(instrument_key, trade_date)`. Keep credentials
+in the target environment's secret manager or environment configuration. This
+procedure is a portable data handoff only; no production deployment or
+database credentials are part of this local project.
+
 Start ClickHouse and initialize the schema before running the full flow. Use a
 deterministic 5% row sample for bounded end-to-end validation:
 
@@ -161,10 +238,17 @@ The fraction uses a stable hash of relative source path and row number, so
 reruns select the same sample. The default is `1.0`; omit `--sample-fraction`
 only when intentionally processing all selected input. Individual steps are
 available as `historical bronze`, `historical silver`,
-`historical warehouse`, and `historical marts`. Marts are stored only in
-ClickHouse. Materialize lake Gold Parquet products only when a consumer needs
-a portable, reusable curated dataset. Existing `data/gold/` files from older
-runs are left untouched and are no longer refreshed.
+`historical warehouse`, `historical marts`, and `historical gold`.
+`historical gold` exports selected products from the existing ClickHouse
+Core/Marts.
+
+The opt-in Airflow profile runs the same stages through the manually triggered
+`historical_batch_pipeline` DAG. Its default sample fraction is `0.05`; task
+parameters support categories, symbols, relative source files, date ranges,
+and Gold product selection. The DAG uses the host Spark Standalone worker for
+Silver and ClickHouse for Core/Marts. See the [infrastructure guide](../infrastructure.md)
+for startup, resource limits, credentials, Spark networking, retries, and
+timeouts.
 
 ## Compatibility ClickHouse import
 

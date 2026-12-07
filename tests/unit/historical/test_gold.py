@@ -1,0 +1,132 @@
+import hashlib
+import json
+from collections.abc import Iterator, Mapping, Sequence
+from datetime import date
+from decimal import Decimal
+from pathlib import Path
+
+import pyarrow.parquet as pq
+import pytest
+
+from stock_market_platform.historical.gold import export_gold_datasets
+
+
+class _FakeGoldClient:
+    def __init__(
+        self,
+        blocks: Sequence[Sequence[Sequence[object]]] = (),
+    ) -> None:
+        self.blocks = blocks
+        self.queries: list[tuple[str, Mapping[str, object] | None]] = []
+
+    def query_row_blocks(
+        self,
+        query: str,
+        parameters: Mapping[str, object] | None = None,
+    ) -> Iterator[Sequence[Sequence[object]]]:
+        self.queries.append((query, parameters))
+        yield from self.blocks
+
+
+def test_gold_game_export_is_streamed_reproducible_and_checksummed(
+    tmp_path: Path,
+) -> None:
+    client = _FakeGoldClient(
+        [
+            [
+                (
+                    date(2020, 1, 2),
+                    "instrument-key",
+                    "source-data",
+                    "ABC",
+                    "nyse",
+                    Decimal("10"),
+                    Decimal("12"),
+                    Decimal("9"),
+                    Decimal("11"),
+                    Decimal("10.5"),
+                    Decimal("100"),
+                )
+            ],
+            [],
+        ]
+    )
+    filters = {
+        "root": tmp_path / "lake",
+        "products": ("game_daily_bars",),
+        "categories": ("nyse",),
+        "symbols": ("ABC",),
+        "start_date": date(2020, 1, 1),
+        "end_date": date(2020, 1, 31),
+    }
+
+    first = export_gold_datasets(client, **filters)
+    second = export_gold_datasets(client, **filters)
+
+    assert first == second
+    assert first[0].rows_written == 1
+    output = tmp_path / "lake" / "gold" / first[0].relative_path
+    assert hashlib.sha256(output.read_bytes()).hexdigest() == first[0].sha256
+    assert pq.read_table(output).to_pylist() == [
+        {
+            "trade_date": date(2020, 1, 2),
+            "instrument_key": "instrument-key",
+            "source_dataset": "source-data",
+            "symbol": "ABC",
+            "category": "nyse",
+            "open": Decimal("10.00000000000000000000000000000000000000"),
+            "high": Decimal("12.00000000000000000000000000000000000000"),
+            "low": Decimal("9.00000000000000000000000000000000000000"),
+            "close": Decimal("11.00000000000000000000000000000000000000"),
+            "adjusted_close": Decimal(
+                "10.50000000000000000000000000000000000000"
+            ),
+            "volume": Decimal("100"),
+        }
+    ]
+    query, parameters = client.queries[0]
+    assert "trade_date >= {start_date:Date}" in query
+    assert "symbol IN {symbols:Array(String)}" in query
+    assert parameters == {
+        "start_date": date(2020, 1, 1),
+        "end_date": date(2020, 1, 31),
+        "categories": ["nyse"],
+        "symbols": ["ABC"],
+    }
+    manifest_path = tmp_path / "lake" / "gold" / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    assert len(manifest["datasets"]) == 1
+    assert manifest["datasets"][0]["sha256"] == first[0].sha256
+    assert manifest["datasets"][0]["filters"]["symbols"] == ["ABC"]
+
+
+def test_market_product_marks_symbol_filter_as_not_applied(tmp_path: Path) -> None:
+    client = _FakeGoldClient()
+
+    report = export_gold_datasets(
+        client,
+        root=tmp_path / "lake",
+        products=("daily_market_performance",),
+        symbols=("ABC",),
+    )
+
+    assert report[0].rows_written == 0
+    query, parameters = client.queries[0]
+    assert "symbol IN" not in query
+    assert parameters == {}
+    manifest = json.loads(
+        (tmp_path / "lake" / "gold" / "manifest.json").read_text(encoding="utf-8")
+    )
+    assert manifest["datasets"][0]["filters"]["symbols"] is None
+    assert manifest["datasets"][0]["filters"]["requested_symbols"] == ["ABC"]
+    assert manifest["datasets"][0]["filters"]["symbol_filter_applied"] is False
+
+
+def test_gold_export_rejects_reversed_date_range(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="start_date"):
+        export_gold_datasets(
+            _FakeGoldClient(),
+            root=tmp_path / "lake",
+            start_date=date(2020, 2, 1),
+            end_date=date(2020, 1, 1),
+        )

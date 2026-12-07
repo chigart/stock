@@ -3,7 +3,7 @@
 import logging
 import re
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from typing import TypeVar
 
 import clickhouse_connect
@@ -137,6 +137,18 @@ class ClickHouseClient:
             query,
             parameters=None if parameters is None else dict(parameters),
         )
+
+    def query_row_blocks(
+        self,
+        query: str,
+        parameters: Mapping[str, object] | None = None,
+    ) -> Iterator[Sequence[Sequence[object]]]:
+        """Yield ClickHouse result blocks without buffering the full result."""
+        with self._client.query_row_block_stream(
+            query,
+            parameters=None if parameters is None else dict(parameters),
+        ) as blocks:
+            yield from blocks
 
     def insert(
         self,

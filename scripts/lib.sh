@@ -22,5 +22,6 @@ compose() {
         return 127
     fi
 
-    docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" "$@"
+    PROJECT_ROOT_HOST="$PROJECT_ROOT" \
+        docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" "$@"
 }

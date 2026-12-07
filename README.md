@@ -3,11 +3,11 @@
 A local financial market data platform and trading simulator. The repository
 provides a Docker Compose infrastructure foundation with Kafka, ClickHouse,
 and PostgreSQL, plus a Python CLI for synthetic event production, Kafka
-consumption, Alpaca market-data ingestion, and local Spark Structured
-Streaming. Airflow orchestration, backend APIs, and frontend services are
-future work. See the [stream-processing guides](docs/stream-processing/architecture.md)
-for pipeline behavior, event contracts, data quality, event time, and
-operations.
+consumption, Alpaca market-data ingestion, and Spark streaming and batch
+processing. Optional local Airflow orchestration runs the historical batch
+pipeline. Backend APIs and frontend services are future work. See the
+[stream-processing guides](docs/stream-processing/architecture.md) for
+pipeline behavior, event contracts, data quality, event time, and operations.
 
 ## Prerequisites
 
@@ -97,9 +97,9 @@ python -m stock_market_platform
 
 ### Historical dataset discovery and quality
 
-Historical CSV discovery, validation, and a Raw → Bronze → Silver →
-ClickHouse Core → Marts pipeline are available for the local NASDAQ, NYSE, and
-delisted historical datasets. Raw source files remain immutable under the
+Historical CSV discovery, validation, and a Raw → Bronze → Spark Silver →
+ClickHouse Core → Marts → Gold pipeline are available for the local NASDAQ,
+NYSE, and delisted historical datasets. Raw source files remain immutable under the
 ignored `data/raw/` directory; generated Parquet layers use `DATA_LAKE_ROOT`
 (default `data/`).
 Review the source and license caveats before use. Start ClickHouse and
@@ -113,30 +113,38 @@ python -m stock_market_platform historical bronze --batch-size 5000
 python -m stock_market_platform historical silver
 python -m stock_market_platform historical warehouse
 python -m stock_market_platform historical marts
+python -m stock_market_platform historical gold --datasets game_daily_bars
 python -m stock_market_platform historical run --sample-fraction 0.05
 python -m stock_market_platform historical status
 ```
 
 The sample fraction uses deterministic row-level sampling; omit it only when
-you intend to process the full selected dataset. Bronze manifests and
-ClickHouse replay checkpoints support safe reruns. Gold Parquet is not
-currently materialized because the ClickHouse marts are the only curated
-consumption layer; add a lake Gold product only for a concrete portable-data
-consumer. See the
+you intend to process the full selected dataset. Bronze and Silver manifests,
+ClickHouse replay checkpoints, and versioned Gold manifests support safe
+reruns. Gold exports include market performance, instrument performance,
+daily trading volume, and game-ready daily bars. See the
 [historical dataset guide](docs/ingestion/historical-dataset.md) for layer
 schemas, warehouse tables, metric rules, recovery behavior, and known data
 limitations. The existing `historical ingest` command remains available for
 the compatibility ClickHouse import described there.
 
+Airflow is optional and local-only. After configuring its credentials in
+`.env`, use `make airflow-up`; its manually triggered DAG defaults to a
+deterministic 5% sample and submits Spark Silver jobs to the host's Spark
+Standalone worker. Use `make airflow-down` to stop Airflow and host Spark
+without deleting data. See the [infrastructure guide](docs/infrastructure.md)
+for resource settings and the [historical dataset guide](docs/ingestion/historical-dataset.md)
+for DAG parameters and portable Gold exports.
+
 ### Local Spark setup
 
-Spark is an optional dependency and runs in local mode in the Python process.
+Spark is an optional dependency and runs locally for streaming and batch work.
 Spark 4.3 requires Java 17, 21, or 25; Java 11 is not supported. Install a
 supported JDK before creating a Spark session.
 
 On Ubuntu or Debian, run this from the repository root to install OpenJDK 17,
-select it as the system Java, create `.venv` if needed, and install PySpark in
-that environment:
+select it as the system Java, and create `.venv-spark` with Python 3.11 and
+PySpark:
 
 ```bash
 make spark-setup
@@ -148,20 +156,26 @@ This target uses `apt` and requires `sudo`. Verify the selected Java:
 java --version
 ```
 
-On other Linux distributions, install Java 17, 21, or 25 with the system
-package manager, then install the Python extra in the active virtual
-environment:
+On other Linux distributions, install Java 17, 21, or 25 and Python 3.11 with
+the system package manager, then create the dedicated host Spark environment:
 
 ```bash
-python -m pip install -e ".[spark]"
-cp .env.example .env
+python3.11 -m venv .venv-spark
+.venv-spark/bin/python -m pip install -e ".[spark]"
 ```
 
-Set Spark and streaming defaults in `.env` if needed. The defaults use
+Set Spark and streaming defaults in `.env` if needed. The streaming defaults use
 `local[2]`, a 4 GiB driver heap, and four shuffle partitions to keep local
 resource use bounded. Spark 4.3 supports Java 17, 21, or 25. The first Spark
 session start downloads the pinned Spark 4.3 / Scala 2.13 Kafka connector from
 Maven Central.
+
+The host worker uses Python 3.11 to match the Airflow Spark driver; its
+environment is separate from the application's `.venv`. For Airflow batch
+runs, `make spark-standalone-start` starts a host Spark
+Standalone master and worker with two cores and 2 GiB worker memory.
+`make airflow-up` starts the opt-in Airflow services and connects them to that
+host cluster; the project source and data lake are shared with the host worker.
 
 Create a local Spark session to verify the setup:
 

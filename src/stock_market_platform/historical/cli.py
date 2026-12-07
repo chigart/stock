@@ -4,6 +4,7 @@ import argparse
 import json
 import logging
 import sys
+from datetime import date
 from pathlib import Path
 
 from clickhouse_connect.driver.exceptions import ClickHouseError
@@ -13,21 +14,25 @@ from stock_market_platform.clickhouse.client import ClickHouseClient
 from stock_market_platform.config import (
     load_clickhouse_settings,
     load_data_lake_settings,
+    load_spark_settings,
 )
 from stock_market_platform.historical import (
     DEFAULT_RAW_DATA_DIR,
     BronzeParquetIngestor,
     DatasetInventory,
+    GoldExportReport,
     HistoricalClickHouseIngestor,
-    SilverParquetTransformer,
+    SparkSilverTransformer,
     analyze_dataset,
     discover_dataset,
+    export_gold_datasets,
     get_ingestion_status,
     load_silver_to_clickhouse,
     run_historical_pipeline,
     write_json_report,
 )
 from stock_market_platform.historical.marts import refresh_marts
+from stock_market_platform.spark.session import create_batch_spark_session
 
 logger = logging.getLogger(__name__)
 
@@ -52,6 +57,13 @@ def _sample_fraction(value: str) -> float:
     if not 0 < parsed <= 1:
         raise argparse.ArgumentTypeError("must be greater than zero and at most one")
     return parsed
+
+
+def _iso_date(value: str) -> date:
+    try:
+        return date.fromisoformat(value)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError("must use YYYY-MM-DD format") from error
 
 
 def _add_selection_options(parser: argparse.ArgumentParser) -> None:
@@ -116,17 +128,39 @@ def add_historical_commands(parser: argparse.ArgumentParser) -> None:
         help="deterministic fraction of source rows to ingest (default: 1.0)",
     )
     for name, help_text in (
-        ("silver", "transform Bronze records into canonical Silver Parquet"),
+        ("silver", "transform Bronze records into Silver Parquet with Spark"),
         ("warehouse", "load Silver data into ClickHouse Core"),
     ):
         command = subcommands.add_parser(name, help=help_text)
         _add_lake_options(command)
+        if name == "silver":
+            command.add_argument("--categories", nargs="+")
+            command.add_argument("--symbols", nargs="+")
+            command.add_argument("--files", nargs="+")
+            command.add_argument("--start-date", type=_iso_date)
+            command.add_argument("--end-date", type=_iso_date)
     subcommands.add_parser("marts", help="refresh ClickHouse analytical marts")
+    gold_parser = subcommands.add_parser(
+        "gold", help="export selected ClickHouse Gold products as Parquet"
+    )
+    _add_lake_options(gold_parser)
+    gold_parser.add_argument("--datasets", nargs="+")
+    gold_parser.add_argument("--categories", nargs="+")
+    gold_parser.add_argument("--symbols", nargs="+")
+    gold_parser.add_argument("--start-date", type=_iso_date)
+    gold_parser.add_argument("--end-date", type=_iso_date)
     run_parser = subcommands.add_parser(
-        "run", help="run the historical lake-to-ClickHouse marts flow"
+        "run", help="run the complete historical lake, warehouse, and Gold flow"
     )
     _add_selection_options(run_parser)
     _add_lake_options(run_parser)
+    run_parser.add_argument("--start-date", type=_iso_date)
+    run_parser.add_argument("--end-date", type=_iso_date)
+    run_parser.add_argument(
+        "--gold-datasets",
+        nargs="+",
+        help="Gold products to export (default: all products)",
+    )
     run_parser.add_argument(
         "--sample-fraction",
         type=_sample_fraction,
@@ -221,10 +255,21 @@ def _bronze(args: argparse.Namespace) -> int:
 
 
 def _silver(args: argparse.Namespace) -> int:
-    report = SilverParquetTransformer(
-        root=_lake_root(args),
-        batch_size=args.batch_size,
-    ).transform()
+    spark = create_batch_spark_session(load_spark_settings())
+    try:
+        report = SparkSilverTransformer(
+            spark,
+            root=_lake_root(args),
+            batch_size=args.batch_size,
+        ).transform(
+            categories=args.categories,
+            symbols=args.symbols,
+            files=args.files,
+            start_date=args.start_date,
+            end_date=args.end_date,
+        )
+    finally:
+        spark.stop()
     _emit_model(report, None)
     return int(report.invalid_rows > 0 or report.duplicate_rows > 0)
 
@@ -256,6 +301,25 @@ def _marts() -> int:
     return 0
 
 
+def _gold(args: argparse.Namespace) -> int:
+    client = ClickHouseClient(load_clickhouse_settings())
+    try:
+        client.initialize_schema()
+        datasets = export_gold_datasets(
+            client,
+            root=_lake_root(args),
+            products=args.datasets,
+            categories=args.categories,
+            symbols=args.symbols,
+            start_date=args.start_date,
+            end_date=args.end_date,
+        )
+    finally:
+        client.close()
+    _emit_model(GoldExportReport(datasets=datasets), None)
+    return 0
+
+
 def _run(args: argparse.Namespace) -> int:
     inventory = _inventory(args)
     client = ClickHouseClient(load_clickhouse_settings())
@@ -267,6 +331,14 @@ def _run(args: argparse.Namespace) -> int:
             root=_lake_root(args),
             batch_size=args.batch_size,
             sample_fraction=args.sample_fraction,
+            categories=tuple(args.categories) if args.categories else None,
+            symbols=tuple(args.symbols) if args.symbols else None,
+            files=tuple(args.files) if args.files else None,
+            start_date=args.start_date.isoformat() if args.start_date else None,
+            end_date=args.end_date.isoformat() if args.end_date else None,
+            gold_datasets=(
+                tuple(args.gold_datasets) if args.gold_datasets else None
+            ),
         )
     finally:
         client.close()
@@ -304,6 +376,8 @@ def run_historical_command(args: argparse.Namespace) -> int:
             return _warehouse(args)
         if args.historical_command == "marts":
             return _marts()
+        if args.historical_command == "gold":
+            return _gold(args)
         if args.historical_command == "run":
             return _run(args)
         raise ValueError(f"Unsupported historical command: {args.historical_command}")
@@ -321,3 +395,13 @@ def run_historical_command(args: argparse.Namespace) -> int:
             extra={"command": args.historical_command},
         )
         return 1
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    add_historical_commands(parser)
+    return run_historical_command(parser.parse_args(argv))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

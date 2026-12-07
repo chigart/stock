@@ -61,8 +61,10 @@ application runs independent named queries with separate checkpoints for
 processed trades, quotes, bars, trade aggregates, and each input's dead letters.
 Structured per-batch metrics and startup/shutdown health reports cover query
 status, data quality, Kafka reachability, and processing failures. A failed
-query is reported without stopping unrelated queries. A backend API, a
-frontend, and Airflow orchestration are not implemented.
+query is reported without stopping unrelated queries. Optional Airflow
+orchestration is provided for local historical batch processing; it is not
+part of the application deployment. A backend API and frontend are not
+implemented.
 
 The current streaming path is:
 
@@ -126,18 +128,15 @@ while existing groups resume from their committed offsets.
 
 Historical daily data has an independent local medallion path. Immutable Raw
 CSV inputs are streamed into Bronze Parquet with source records and lineage,
-normalized and quality-checked into Silver Parquet, loaded into ClickHouse
-dimensional Core tables, then materialized into ClickHouse Marts. The original
-bounded ClickHouse import remains available for compatibility and is separate
-from the medallion warehouse.
+normalized and quality-checked with Spark into Silver Parquet, loaded into
+ClickHouse dimensional Core tables, materialized into ClickHouse Marts, and
+exported as versioned Gold Parquet products. Airflow can orchestrate these
+steps locally; the original bounded ClickHouse import remains available for
+compatibility and is separate from the medallion warehouse.
 
-## Planned data flow
+## Historical batch data flow
 
-The intended pipeline is to ingest market events, preserve and publish them
-through Kafka, process streaming or historical batches, and persist derived
-analytical datasets for querying. The local streaming architecture and its
-event contracts are documented, and Kafka source/sink, data-quality routing,
-one-minute trade aggregation, and ClickHouse persistence are implemented. The
+The local streaming path and its event contracts are implemented. The
 ClickHouse streaming `MergeTree` tables are append-only; query examples
 deduplicate replayed inserts by stable event or aggregation IDs. Historical
 processing is a separate local file-based and ClickHouse workflow:
@@ -145,22 +144,33 @@ processing is a separate local file-based and ClickHouse workflow:
 ```text
 data/raw (immutable)
   → data/bronze (source records + manifest)
-  → data/silver (canonical OHLCV + quality/lineage)
+  → Spark Batch → data/silver (canonical OHLCV + quality/lineage)
   → ClickHouse Core dimensions/fact
   → ClickHouse Marts
+  → data/gold (versioned analytical and game-ready Parquet + checksums)
 ```
 
 The lake root defaults to `data/` and is configurable with `DATA_LAKE_ROOT` or
-`--lake-root`. Layer transitions use bounded batches; manifests and
-ClickHouse-backed replay checkpoints make reruns traceable and logically
-idempotent. The loader writes directly into Core, without maintaining a second
-staging-bar copy. Legacy staging tables created by prior migrations remain
-inactive because the restricted application account cannot drop tables; an
-administrator can remove them separately. A lake Gold product is optional and
-should be added only for a concrete reusable Parquet consumer. Historical
-processing is not orchestrated, and Raw files are retained for replay and
-backfills. Historical warehouse and daily mart tables use annual partitions
-to bound local insert part counts.
+`--lake-root`. Bronze retains each original CSV value as text; Spark performs
+quality checks using numeric expressions and Silver preserves the source
+numeric text to avoid precision loss. ClickHouse Core stores prices and
+adjusted close as `Decimal(76,38)` and volume as `Decimal(38,0)`. Layer
+transitions use bounded batches; manifests and ClickHouse-backed replay
+checkpoints make reruns traceable and logically idempotent. The loader writes
+directly into Core, without maintaining a second staging-bar copy. Historical
+warehouse and daily mart tables use annual partitions to bound local insert
+part counts. Gold exports daily market performance, instrument performance,
+daily trading volume, and game-ready daily bars with deterministic Parquet
+schemas, filters, manifest metadata, and SHA-256 checksums.
+
+The opt-in Airflow 3 Compose profile uses `LocalExecutor`, a dedicated
+PostgreSQL metadata database, and separate API server, scheduler, DAG
+processor, and triggerer services. Its manual DAG runs Raw-to-Bronze, submits
+the Silver job to the host Spark Standalone worker, then loads Core, refreshes
+Marts, and exports Gold. It defaults to a deterministic 5% sample and supports
+date, category, symbol, file, and Gold-product parameters. Raw files remain
+available for replay and date-range backfills. Airflow and its dependencies
+are excluded from the application runtime.
 
 PostgreSQL and ClickHouse have separate responsibilities: PostgreSQL is
 reserved for transactional application state, while ClickHouse is intended

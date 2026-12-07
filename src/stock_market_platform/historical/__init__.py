@@ -6,6 +6,7 @@ from stock_market_platform.historical.discovery import (
     build_ingestion_manifest,
     discover_dataset,
 )
+from stock_market_platform.historical.gold import export_gold_datasets
 from stock_market_platform.historical.ingestion import (
     HistoricalClickHouseIngestor,
     get_ingestion_status,
@@ -17,6 +18,8 @@ from stock_market_platform.historical.models import (
     DatasetFileInventory,
     DatasetInventory,
     DatasetManifest,
+    GoldDatasetReport,
+    GoldExportReport,
     HistoricalDailyBar,
     HistoricalIngestionFileStatus,
     HistoricalIngestionReport,
@@ -28,7 +31,7 @@ from stock_market_platform.historical.normalization import iter_normalized_recor
 from stock_market_platform.historical.pipeline import run_historical_pipeline
 from stock_market_platform.historical.quality import analyze_dataset
 from stock_market_platform.historical.reports import write_json_report
-from stock_market_platform.historical.silver import SilverParquetTransformer
+from stock_market_platform.historical.spark_silver import SparkSilverTransformer
 from stock_market_platform.historical.warehouse import load_silver_to_clickhouse
 
 __all__ = [
@@ -40,12 +43,14 @@ __all__ = [
     "DatasetInventory",
     "DatasetManifest",
     "HistoricalDailyBar",
+    "GoldExportReport",
+    "GoldDatasetReport",
     "HistoricalClickHouseIngestor",
     "HistoricalIngestionFileStatus",
     "HistoricalIngestionReport",
     "HistoricalLayerReport",
     "HistoricalPipelineReport",
-    "SilverParquetTransformer",
+    "SparkSilverTransformer",
     "load_silver_to_clickhouse",
     "run_historical_pipeline",
     "NormalizedRowResult",
@@ -53,6 +58,7 @@ __all__ = [
     "build_ingestion_manifest",
     "refresh_marts",
     "discover_dataset",
+    "export_gold_datasets",
     "get_ingestion_status",
     "iter_normalized_records",
     "write_json_report",

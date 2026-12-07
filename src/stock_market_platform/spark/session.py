@@ -33,3 +33,22 @@ def create_spark_session(settings: SparkSettings | None = None) -> SparkSession:
     session.sparkContext.setLogLevel(spark_settings.log_level)
     register_event_time_metrics(session)
     return session
+
+
+def create_batch_spark_session(settings: SparkSettings | None = None) -> SparkSession:
+    """Create a Spark session for local or Standalone batch processing."""
+    from pyspark.sql import SparkSession
+
+    spark_settings = settings or load_spark_settings()
+    session = (
+        SparkSession.Builder()
+        .master(spark_settings.master)
+        .appName("historical-batch-processing")
+        .config("spark.driver.memory", spark_settings.driver_memory)
+        .config("spark.sql.session.timeZone", "UTC")
+        .config("spark.sql.shuffle.partitions", spark_settings.shuffle_partitions)
+        .config("spark.default.parallelism", spark_settings.shuffle_partitions)
+        .getOrCreate()
+    )
+    session.sparkContext.setLogLevel(spark_settings.log_level)
+    return session

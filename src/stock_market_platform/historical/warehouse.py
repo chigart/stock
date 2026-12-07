@@ -3,14 +3,17 @@
 import logging
 from collections.abc import Mapping, Sequence
 from datetime import date, datetime, timezone
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Protocol, TypedDict
 
 from stock_market_platform.clickhouse.schema import QueryResult
 from stock_market_platform.historical.lake import layer_path, read_layer_manifest
 from stock_market_platform.historical.models import HistoricalLayerReport
-from stock_market_platform.historical.silver import load_silver_rows, silver_files
+from stock_market_platform.historical.spark_silver import (
+    load_silver_rows,
+    silver_files,
+)
 
 logger = logging.getLogger(__name__)
 _PROGRESS_LOG_INTERVAL = 100_000
@@ -139,12 +142,42 @@ def _validate_silver_row(record: dict[str, object]) -> tuple[object, ...]:
     if record.get("exchange") is not None and not isinstance(record["exchange"], str):
         raise RuntimeError("Silver Parquet record contains an invalid exchange")
     decimal_fields = ("open", "high", "low", "close", "volume")
-    if any(not isinstance(record.get(field), Decimal) for field in decimal_fields):
-        raise RuntimeError("Silver Parquet record contains invalid numeric values")
-    adjusted_close = record.get("adjusted_close")
-    if adjusted_close is not None and not isinstance(adjusted_close, Decimal):
+    numeric_values: dict[str, Decimal] = {}
+    for field in decimal_fields:
+        value = record.get(field)
+        if not isinstance(value, (str, Decimal)):
+            raise RuntimeError("Silver Parquet record contains invalid numeric values")
+        try:
+            number = Decimal(value)
+        except InvalidOperation as error:
+            raise RuntimeError(
+                "Silver Parquet record contains invalid numeric values"
+            ) from error
+        if not number.is_finite():
+            raise RuntimeError("Silver Parquet record contains invalid numeric values")
+        numeric_values[field] = number
+    adjusted_value = record.get("adjusted_close")
+    if adjusted_value in (None, ""):
+        adjusted_close = None
+    elif isinstance(adjusted_value, (str, Decimal)):
+        try:
+            adjusted_close = Decimal(adjusted_value)
+        except InvalidOperation as error:
+            raise RuntimeError(
+                "Silver Parquet record contains invalid adjusted close"
+            ) from error
+        if not adjusted_close.is_finite():
+            raise RuntimeError("Silver Parquet record contains invalid adjusted close")
+    else:
         raise RuntimeError("Silver Parquet record contains invalid adjusted close")
-    return tuple(record[field] for field in _FACT_COLUMNS[:-1])
+    return tuple(
+        adjusted_close
+        if field == "adjusted_close"
+        else numeric_values[field]
+        if field in numeric_values
+        else record[field]
+        for field in _FACT_COLUMNS[:-1]
+    )
 
 
 def _silver_manifest(root: Path) -> dict[str, object]:

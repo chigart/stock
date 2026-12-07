@@ -1,4 +1,5 @@
-from collections.abc import Sequence
+from collections.abc import Generator, Iterator, Sequence
+from contextlib import contextmanager
 
 import pytest
 from clickhouse_connect.driver.exceptions import OperationalError, ProgrammingError
@@ -31,6 +32,8 @@ class _ClickHouseConnection:
         ] = []
         self.query_parameters: object = None
         self.closed = False
+        self.row_blocks: list[Sequence[Sequence[object]]] = []
+        self.streamed_query: str | None = None
 
     def command(self, cmd: str) -> object:
         self.commands.append(cmd)
@@ -47,6 +50,16 @@ class _ClickHouseConnection:
         if "minOrNull(toYear(trade_date))" in query:
             return _QueryResult([self.year_range])
         return _QueryResult([])
+
+    @contextmanager
+    def query_row_block_stream(
+        self,
+        query: str,
+        parameters: dict[str, object] | Sequence[object] | None = None,
+    ) -> Generator[Iterator[Sequence[Sequence[object]]], None, None]:
+        self.streamed_query = query
+        self.query_parameters = parameters
+        yield iter(self.row_blocks)
 
     def insert(
         self,
@@ -109,6 +122,23 @@ def test_clickhouse_settings_reject_invalid_retry_policy(
 def test_clickhouse_settings_reject_invalid_database_identifier() -> None:
     with pytest.raises(ValidationError, match="simple SQL identifier"):
         ClickHouseSettings(database="market-data", password="test-password")
+
+
+def test_clickhouse_client_streams_row_blocks() -> None:
+    connection = _ClickHouseConnection()
+    connection.row_blocks = [[("AAPL", 101.5)], [("MSFT", 202.5)]]
+    client = ClickHouseClient(
+        ClickHouseSettings(password="test-password"),
+        client=connection,
+    )
+
+    parameters = {"symbol": "AAPL"}
+    assert list(client.query_row_blocks("SELECT symbol, price", parameters)) == [
+        [("AAPL", 101.5)],
+        [("MSFT", 202.5)],
+    ]
+    assert connection.streamed_query == "SELECT symbol, price"
+    assert connection.query_parameters == parameters
 
 
 def test_schema_initialization_creates_tables_and_is_idempotent() -> None:

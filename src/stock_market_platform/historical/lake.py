@@ -19,7 +19,7 @@ def lake_root(root: Path | None = None) -> Path:
 
 
 def layer_path(layer: str, root: Path | None = None) -> Path:
-    if layer not in {"raw", "bronze", "silver"}:
+    if layer not in {"raw", "bronze", "silver", "gold"}:
         raise ValueError(f"Unknown data lake layer: {layer}")
     return lake_root(root) / layer
 

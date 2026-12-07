@@ -194,6 +194,12 @@ def test_historical_run_passes_the_sample_fraction_and_lake_root(
         root: Path,
         batch_size: int,
         sample_fraction: float,
+        categories: tuple[str, ...] | None = None,
+        symbols: tuple[str, ...] | None = None,
+        files: tuple[str, ...] | None = None,
+        start_date: str | None = None,
+        end_date: str | None = None,
+        gold_datasets: tuple[str, ...] | None = None,
     ) -> HistoricalPipelineReport:
         captured.update(
             {
@@ -202,6 +208,12 @@ def test_historical_run_passes_the_sample_fraction_and_lake_root(
                 "root": root,
                 "batch_size": batch_size,
                 "sample_fraction": sample_fraction,
+                "categories": categories,
+                "symbols": symbols,
+                "files": files,
+                "start_date": start_date,
+                "end_date": end_date,
+                "gold_datasets": gold_datasets,
             }
         )
         return HistoricalPipelineReport(
@@ -277,3 +289,31 @@ def test_historical_sample_fraction_must_be_between_zero_and_one() -> None:
         assert error.code == 2
     else:
         raise AssertionError("invalid sample fraction should be rejected")
+
+
+def test_standalone_historical_cli_dispatches_direct_subcommand(
+    monkeypatch,
+    tmp_path: Path,
+) -> None:
+    captured = []
+    monkeypatch.setattr(
+        historical_cli,
+        "run_historical_command",
+        lambda args: captured.append(args) or 0,
+    )
+
+    result = historical_cli.main(
+        [
+            "bronze",
+            "--lake-root",
+            str(tmp_path / "lake"),
+            "--root",
+            str(tmp_path / "raw"),
+            "--sample-fraction",
+            "0.01",
+        ]
+    )
+
+    assert result == 0
+    assert captured[0].historical_command == "bronze"
+    assert captured[0].sample_fraction == 0.01

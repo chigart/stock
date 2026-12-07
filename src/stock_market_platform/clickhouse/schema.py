@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -28,6 +29,12 @@ class ClickHouseConnection(Protocol):
         query: str,
         parameters: dict[str, object] | Sequence[object] | None = None,
     ) -> QueryResult: ...
+
+    def query_row_block_stream(
+        self,
+        query: str,
+        parameters: dict[str, object] | Sequence[object] | None = None,
+    ) -> AbstractContextManager[Iterator[Sequence[Sequence[object]]]]: ...
 
     def insert(
         self,

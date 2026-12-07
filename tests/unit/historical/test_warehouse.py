@@ -6,7 +6,7 @@ from pathlib import Path
 from stock_market_platform.clickhouse.schema import QueryResult
 from stock_market_platform.historical import discover_dataset
 from stock_market_platform.historical.bronze import BronzeParquetIngestor
-from stock_market_platform.historical.silver import SilverParquetTransformer
+from stock_market_platform.historical.spark_silver import SparkSilverTransformer
 from stock_market_platform.historical.warehouse import load_silver_to_clickhouse
 
 
@@ -46,7 +46,10 @@ class _FakeWarehouseClient:
                 )
 
 
-def test_warehouse_loads_dimensions_and_replays_idempotently(tmp_path: Path) -> None:
+def test_warehouse_loads_dimensions_and_replays_idempotently(
+    spark_session,
+    tmp_path: Path,
+) -> None:
     raw_root = tmp_path / "raw"
     source = raw_root / "nyse" / "ABC.csv"
     source.parent.mkdir(parents=True)
@@ -57,7 +60,7 @@ def test_warehouse_loads_dimensions_and_replays_idempotently(tmp_path: Path) -> 
         )
         writer.writerow(("02-01-2020", "10", "12", "9", "11", "100", "10.5"))
     BronzeParquetIngestor(root=tmp_path / "lake").ingest(discover_dataset(raw_root))
-    SilverParquetTransformer(root=tmp_path / "lake").transform()
+    SparkSilverTransformer(spark_session, root=tmp_path / "lake").transform()
     client = _FakeWarehouseClient()
 
     first = load_silver_to_clickhouse(client, root=tmp_path / "lake")
@@ -84,7 +87,10 @@ def test_warehouse_loads_dimensions_and_replays_idempotently(tmp_path: Path) -> 
     assert dimension_row[7] == ["nyse/ABC.csv"]
 
 
-def test_warehouse_splits_batches_at_year_partition_limit(tmp_path: Path) -> None:
+def test_warehouse_splits_batches_at_year_partition_limit(
+    spark_session,
+    tmp_path: Path,
+) -> None:
     raw_root = tmp_path / "raw"
     source = raw_root / "nyse" / "ABC.csv"
     source.parent.mkdir(parents=True)
@@ -106,7 +112,7 @@ def test_warehouse_splits_batches_at_year_partition_limit(tmp_path: Path) -> Non
                 )
             )
     BronzeParquetIngestor(root=tmp_path / "lake").ingest(discover_dataset(raw_root))
-    SilverParquetTransformer(root=tmp_path / "lake").transform()
+    SparkSilverTransformer(spark_session, root=tmp_path / "lake").transform()
     client = _FakeWarehouseClient()
 
     report = load_silver_to_clickhouse(client, root=tmp_path / "lake", batch_size=500)
