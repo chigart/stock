@@ -18,6 +18,7 @@ DEFAULT_RAW_DATA_DIR = PROJECT_ROOT / "data" / "raw"
 
 def _inspect_file(path: Path, root: Path) -> DatasetFileInventory:
     columns: tuple[str, ...] = ()
+    symbol = path.stem.upper()
     missing_columns: tuple[str, ...] = ()
     duplicate_columns: tuple[str, ...] = ()
     row_count = 0
@@ -35,8 +36,18 @@ def _inspect_file(path: Path, root: Path) -> DatasetFileInventory:
             date_column_index = (
                 columns.index(resolved["date"]) if "date" in resolved else None
             )
+            symbol_column_index = (
+                columns.index(resolved["ticker"]) if "ticker" in resolved else None
+            )
             for row in reader:
                 row_count += 1
+                if (
+                    symbol == path.stem.upper()
+                    and symbol_column_index is not None
+                    and symbol_column_index < len(row)
+                    and row[symbol_column_index].strip()
+                ):
+                    symbol = row[symbol_column_index].strip().upper()
                 if len(row) != len(columns):
                     row_width_errors += 1
                 if date_column_index is None or date_column_index >= len(row):
@@ -57,7 +68,7 @@ def _inspect_file(path: Path, root: Path) -> DatasetFileInventory:
     return DatasetFileInventory(
         relative_path=path.relative_to(root).as_posix(),
         category=path.parent.name.casefold(),
-        symbol=path.stem.upper(),
+        symbol=symbol,
         size_bytes=path.stat().st_size,
         columns=columns,
         row_count=row_count,

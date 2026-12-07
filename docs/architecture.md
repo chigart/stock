@@ -124,10 +124,12 @@ logged and the process stops; it does not claim exactly-once delivery.
 Consumers that use a new group ID start at the earliest available offset,
 while existing groups resume from their committed offsets.
 
-Historical daily CSV data has a separate local discovery, normalization, and
-quality workflow. Its CLI streams normalized rows into a dedicated ClickHouse
-table with source-file/row lineage, bounded batches, and ClickHouse-backed
-checkpoints; replay is deduplicated by source-row identity.
+Historical daily data has an independent local medallion path. Immutable Raw
+CSV inputs are streamed into Bronze Parquet with source records and lineage,
+normalized and quality-checked into Silver Parquet, loaded into ClickHouse
+dimensional Core tables, then materialized into ClickHouse Marts. The original
+bounded ClickHouse import remains available for compatibility and is separate
+from the medallion warehouse.
 
 ## Planned data flow
 
@@ -137,13 +139,28 @@ analytical datasets for querying. The local streaming architecture and its
 event contracts are documented, and Kafka source/sink, data-quality routing,
 one-minute trade aggregation, and ClickHouse persistence are implemented. The
 ClickHouse streaming `MergeTree` tables are append-only; query examples
-deduplicate replayed inserts by stable event or aggregation IDs. Historical CSV
-discovery, daily-bar normalization, provenance, quality analysis, and ClickHouse
-ingestion are implemented as local library and CLI workflows. Historical
-ingestion is checkpointed and separate from live market-data tables;
-orchestration is not implemented. Raw source data should be retained where
-practical so processing can be replayed and historical backfills can be
-reproduced.
+deduplicate replayed inserts by stable event or aggregation IDs. Historical
+processing is a separate local file-based and ClickHouse workflow:
+
+```text
+data/raw (immutable)
+  → data/bronze (source records + manifest)
+  → data/silver (canonical OHLCV + quality/lineage)
+  → ClickHouse Core dimensions/fact
+  → ClickHouse Marts
+```
+
+The lake root defaults to `data/` and is configurable with `DATA_LAKE_ROOT` or
+`--lake-root`. Layer transitions use bounded batches; manifests and
+ClickHouse-backed replay checkpoints make reruns traceable and logically
+idempotent. The loader writes directly into Core, without maintaining a second
+staging-bar copy. Legacy staging tables created by prior migrations remain
+inactive because the restricted application account cannot drop tables; an
+administrator can remove them separately. A lake Gold product is optional and
+should be added only for a concrete reusable Parquet consumer. Historical
+processing is not orchestrated, and Raw files are retained for replay and
+backfills. Historical warehouse and daily mart tables use annual partitions
+to bound local insert part counts.
 
 PostgreSQL and ClickHouse have separate responsibilities: PostgreSQL is
 reserved for transactional application state, while ClickHouse is intended

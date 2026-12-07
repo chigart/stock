@@ -18,8 +18,13 @@ class _QueryResult:
 
 
 class _ClickHouseConnection:
-    def __init__(self, version: object = 0) -> None:
+    def __init__(
+        self,
+        version: object = 0,
+        year_range: tuple[object, object] = (None, None),
+    ) -> None:
         self.version = version
+        self.year_range = year_range
         self.commands: list[str] = []
         self.inserts: list[
             tuple[str, Sequence[Sequence[object]], str | Sequence[str]]
@@ -39,6 +44,8 @@ class _ClickHouseConnection:
         self.query_parameters = parameters
         if "SELECT max(version)" in query:
             return _QueryResult([(self.version,)])
+        if "minOrNull(toYear(trade_date))" in query:
+            return _QueryResult([self.year_range])
         return _QueryResult([])
 
     def insert(
@@ -96,9 +103,7 @@ def test_clickhouse_settings_reject_invalid_retry_policy(
     value: int | float,
 ) -> None:
     with pytest.raises(ValidationError):
-        ClickHouseSettings.model_validate(
-            {"password": "test-password", field: value}
-        )
+        ClickHouseSettings.model_validate({"password": "test-password", field: value})
 
 
 def test_clickhouse_settings_reject_invalid_database_identifier() -> None:
@@ -124,22 +129,31 @@ def test_schema_initialization_creates_tables_and_is_idempotent() -> None:
     assert "trade_aggregates_1m" in ddl
     assert "historical_daily_bars" in ddl
     assert "historical_ingestion_checkpoints" in ddl
+    assert "staging_historical_load_checkpoints" in ddl
+    assert "staging_historical_bars" in ddl
+    assert "core_fact_daily_bars" in ddl
+    assert "mart_daily_market_performance" in ddl
     assert "ENGINE = ReplacingMergeTree" in ddl
     assert "source_file, source_row" in ddl
     assert "DateTime64(6, 'UTC')" in ddl
     assert "Decimal(18, 10)" in ddl
+    assert "Decimal(76, 38)" in ddl
     assert "PARTITION BY toYYYYMM(event_time)" in ddl
     assert "ORDER BY (symbol, event_time, event_id)" in ddl
-    assert connection.version == 2
+    assert "PARTITION BY toYear(trade_date)" in ddl
+    assert connection.version == 5
     assert connection.inserts == [
         ("market_data.schema_migrations", [(1,)], ["version"]),
         ("market_data.schema_migrations", [(2,)], ["version"]),
+        ("market_data.schema_migrations", [(3,)], ["version"]),
+        ("market_data.schema_migrations", [(4,)], ["version"]),
+        ("market_data.schema_migrations", [(5,)], ["version"]),
     ]
     assert len(connection.commands) == first_command_count + 1
 
 
 def test_schema_initialization_rejects_a_newer_database_version() -> None:
-    connection = _ClickHouseConnection(version=3)
+    connection = _ClickHouseConnection(version=6)
     client = ClickHouseClient(
         ClickHouseSettings(password="test-password"),
         client=connection,
@@ -151,6 +165,30 @@ def test_schema_initialization_rejects_a_newer_database_version() -> None:
     assert connection.inserts == []
 
 
+def test_schema_upgrade_copies_rows_in_bounded_year_partitions() -> None:
+    connection = _ClickHouseConnection(version=4, year_range=(2020, 2021))
+    client = ClickHouseClient(
+        ClickHouseSettings(password="test-password"),
+        client=connection,
+    )
+
+    client.initialize_schema()
+
+    copy_commands = [
+        command
+        for command in connection.commands
+        if command.lstrip().startswith("INSERT INTO") and "_yearly" in command
+    ]
+    assert len(copy_commands) == 10
+    assert all(
+        "toDate('2020-01-01')" in copy_commands[index] for index in range(0, 10, 2)
+    )
+    assert all(
+        "toDate('2021-01-01')" in copy_commands[index] for index in range(1, 10, 2)
+    )
+    assert connection.version == 5
+
+
 def test_schema_initialization_upgrades_version_one_database() -> None:
     connection = _ClickHouseConnection(version=1)
     client = ClickHouseClient(
@@ -160,13 +198,18 @@ def test_schema_initialization_upgrades_version_one_database() -> None:
 
     client.initialize_schema()
 
-    assert connection.version == 2
+    assert connection.version == 5
     assert connection.inserts == [
-        ("market_data.schema_migrations", [(2,)], ["version"])
+        ("market_data.schema_migrations", [(2,)], ["version"]),
+        ("market_data.schema_migrations", [(3,)], ["version"]),
+        ("market_data.schema_migrations", [(4,)], ["version"]),
+        ("market_data.schema_migrations", [(5,)], ["version"]),
     ]
-    assert any("historical_daily_bars" in command for command in connection.commands)
-    assert not any("CREATE TABLE IF NOT EXISTS `market_data`.market_trades" in command
-                   for command in connection.commands)
+    assert any("staging_historical_bars" in command for command in connection.commands)
+    assert not any(
+        "CREATE TABLE IF NOT EXISTS `market_data`.market_trades" in command
+        for command in connection.commands
+    )
 
 
 def test_schema_initialization_rejects_a_non_integer_database_version() -> None:
@@ -286,6 +329,7 @@ def test_insert_does_not_retry_permanent_schema_errors(
             raise ProgrammingError("unknown table", code=60, name="UNKNOWN_TABLE")
 
     connection = InvalidTableConnection()
+
     def fail_retry(delay: float) -> None:
         del delay
         pytest.fail("permanent errors must not be retried")

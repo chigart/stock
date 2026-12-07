@@ -92,6 +92,8 @@ class NormalizedRowResult(BaseModel):
     symbol: str
     source_row: int | None
     bar: HistoricalDailyBar | None
+    source_columns: tuple[str, ...] = ()
+    source_values: tuple[str, ...] = ()
     issues: tuple[DataQualityIssue, ...] = ()
 
 
@@ -132,6 +134,27 @@ class HistoricalIngestionReport(BaseModel):
     file_errors: int = Field(ge=0)
     batches_inserted: int = Field(ge=0)
     issue_counts: dict[str, int]
+
+
+class HistoricalLayerReport(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    layer: str
+    files_processed: int = Field(ge=0)
+    files_skipped: int = Field(ge=0)
+    rows_processed: int = Field(ge=0)
+    rows_written: int = Field(ge=0)
+    invalid_rows: int = Field(default=0, ge=0)
+    duplicate_rows: int = Field(default=0, ge=0)
+
+
+class HistoricalPipelineReport(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    bronze: HistoricalLayerReport
+    silver: HistoricalLayerReport
+    warehouse: HistoricalLayerReport
+    marts: tuple[str, ...]
 
 
 class HistoricalIngestionFileStatus(BaseModel):

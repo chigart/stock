@@ -49,7 +49,16 @@ def test_clickhouse_schema_initialization_is_idempotent(
             f"WHERE database = '{settings.clickhouse_database}' "
             "AND name IN ('market_trades', 'market_quotes', 'market_bars', "
             "'trade_aggregates_1m', 'historical_daily_bars', "
-            "'historical_ingestion_checkpoints') ORDER BY name"
+            "'historical_ingestion_checkpoints', 'core_dim_instrument', "
+            "'core_dim_date', 'core_fact_daily_bars', "
+            "'mart_daily_market_performance', 'mart_instrument_performance', "
+            "'mart_daily_trading_volume', 'historical_daily_bars_yearly', "
+            "'core_fact_daily_bars_yearly', "
+            "'mart_daily_market_performance_yearly', "
+            "'mart_daily_trading_volume_yearly') ORDER BY name"
+        ).result_set
+        schema_version = client.query(
+            "SELECT max(version) FROM schema_migrations"
         ).result_set
     except ClickHouseError as exc:
         pytest.fail(f"ClickHouse schema initialization failed: {exc}")
@@ -57,13 +66,24 @@ def test_clickhouse_schema_initialization_is_idempotent(
         client.close()
 
     assert table_names == [
+        ("core_dim_date",),
+        ("core_dim_instrument",),
+        ("core_fact_daily_bars",),
+        ("core_fact_daily_bars_yearly",),
         ("historical_daily_bars",),
+        ("historical_daily_bars_yearly",),
         ("historical_ingestion_checkpoints",),
         ("market_bars",),
         ("market_quotes",),
         ("market_trades",),
+        ("mart_daily_market_performance",),
+        ("mart_daily_market_performance_yearly",),
+        ("mart_daily_trading_volume",),
+        ("mart_daily_trading_volume_yearly",),
+        ("mart_instrument_performance",),
         ("trade_aggregates_1m",),
     ]
+    assert schema_version == [(5,)]
 
 
 def test_historical_ingestion_is_idempotent_and_preserves_duplicate_source_rows(
@@ -115,7 +135,7 @@ def test_historical_ingestion_is_idempotent_and_preserves_duplicate_source_rows(
 
         count = client.query(
             f"SELECT count() FROM `{settings.clickhouse_database}`."
-            "historical_daily_bars FINAL "
+            "historical_daily_bars_yearly FINAL "
             "WHERE dataset_root = {dataset_root:String}",
             parameters={"dataset_root": dataset_root},
         ).result_set
@@ -123,7 +143,7 @@ def test_historical_ingestion_is_idempotent_and_preserves_duplicate_source_rows(
     finally:
         if schema_initialized:
             client.command(
-                f"ALTER TABLE `{settings.clickhouse_database}`.historical_daily_bars "
+                f"ALTER TABLE `{settings.clickhouse_database}`.historical_daily_bars_yearly "
                 f"DELETE WHERE dataset_root = '{escaped_root}'"
             )
             client.command(

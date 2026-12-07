@@ -1,7 +1,13 @@
 import pytest
 from pydantic import ValidationError
 
-from stock_market_platform.config import KafkaSettings, load_settings
+from stock_market_platform.config import (
+    PROJECT_ROOT,
+    DataLakeSettings,
+    KafkaSettings,
+    load_data_lake_settings,
+    load_settings,
+)
 
 
 def test_kafka_settings_model_validates_and_defaults() -> None:
@@ -48,3 +54,15 @@ def test_load_settings_reads_environment_over_dotenv() -> None:
 
     assert settings.bootstrap_servers == "broker.example:19092"
     assert settings.client_id == "unit-test-client"
+
+
+def test_data_lake_root_defaults_to_project_data_and_accepts_environment_override(
+    tmp_path,
+) -> None:
+    assert DataLakeSettings().root == PROJECT_ROOT / "data"
+    assert load_data_lake_settings({"DATA_LAKE_ROOT": str(tmp_path)}).root == tmp_path
+
+
+def test_data_lake_root_rejects_an_empty_value() -> None:
+    with pytest.raises(ValidationError, match="must not be empty"):
+        DataLakeSettings.model_validate({"root": " "})

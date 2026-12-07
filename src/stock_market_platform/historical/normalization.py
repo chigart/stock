@@ -95,6 +95,10 @@ def _normalize_row(
             )
         )
     values = _values_for_row(row, columns, resolved)
+    ticker = values.get("ticker")
+    record_symbol = (symbol if ticker is None else ticker).strip().upper()
+    if not record_symbol:
+        issues.append(_quality_issue("missing_symbol", "ticker is required", "ticker"))
 
     try:
         trade_date = parse_trade_date(values.get("date") or "")
@@ -146,7 +150,7 @@ def _normalize_row(
     ):
         bar = HistoricalDailyBar(
             trade_date=trade_date,
-            symbol=symbol,
+            symbol=record_symbol,
             category=category,
             open=open_price,
             high=high_price,
@@ -159,9 +163,11 @@ def _normalize_row(
         )
     return NormalizedRowResult(
         source_file=relative_path,
-        symbol=symbol,
+        symbol=record_symbol,
         source_row=source_row,
         bar=bar,
+        source_columns=columns,
+        source_values=tuple(row),
         issues=tuple(issues),
     )
 
@@ -200,6 +206,7 @@ def _iter_file_records(
                 symbol=symbol,
                 source_row=None,
                 bar=None,
+                source_columns=columns,
                 issues=tuple(schema_issues),
             )
             return
@@ -214,6 +221,54 @@ def _iter_file_records(
                 symbol=symbol,
                 source_row=source_row,
             )
+
+
+def normalize_source_record(
+    *,
+    source_columns: tuple[str, ...],
+    source_values: tuple[str, ...],
+    relative_path: str,
+    category: str,
+    symbol: str,
+    source_row: int,
+) -> NormalizedRowResult:
+    """Normalize one preserved Bronze row using its original CSV header."""
+    resolved, missing, duplicates = resolve_columns(source_columns)
+    if missing or duplicates:
+        issues: list[DataQualityIssue] = []
+        if missing:
+            issues.append(
+                _quality_issue(
+                    "missing_columns",
+                    f"required columns are missing: {', '.join(missing)}",
+                )
+            )
+        if duplicates:
+            issues.append(
+                _quality_issue(
+                    "duplicate_columns",
+                    f"source columns map more than once to: {', '.join(duplicates)}",
+                )
+            )
+        return NormalizedRowResult(
+            source_file=relative_path,
+            symbol=symbol,
+            source_row=source_row,
+            bar=None,
+            source_columns=source_columns,
+            source_values=source_values,
+            issues=tuple(issues),
+        )
+
+    return _normalize_row(
+        list(source_values),
+        columns=source_columns,
+        resolved=resolved,
+        relative_path=relative_path,
+        category=category,
+        symbol=symbol,
+        source_row=source_row,
+    )
 
 
 def iter_normalized_records(

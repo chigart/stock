@@ -10,6 +10,8 @@ _COLUMN_ALIASES = {
     "close": "close",
     "volume": "volume",
     "adjustedclose": "adjusted_close",
+    "adjclose": "adjusted_close",
+    "ticker": "ticker",
 }
 REQUIRED_COLUMNS = frozenset({"date", "open", "high", "low", "close", "volume"})
 
@@ -37,7 +39,7 @@ def resolve_columns(
 
 def parse_trade_date(value: str) -> date:
     normalized = value.strip()
-    for date_format in ("%d-%m-%Y", "%Y-%m-%d"):
+    for date_format in ("%d-%m-%Y", "%Y-%m-%d", "%Y%m%d"):
         try:
             return datetime.strptime(normalized, date_format).date()
         except ValueError:

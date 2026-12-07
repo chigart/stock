@@ -106,6 +106,38 @@ def test_normalization_preserves_adjusted_close_and_source_lineage(
     assert bar.category == "sp500"
 
 
+def test_delisted_source_uses_row_ticker_and_compact_date(tmp_path: Path) -> None:
+    root = tmp_path / "raw"
+    columns = (
+        "DAYS",
+        "TICKER",
+        "DATE",
+        "OPEN",
+        "HIGH",
+        "LOW",
+        "CLOSE",
+        "ADJ_CLOSE",
+        "VOLUME",
+        "CLOSE_MA50",
+    )
+    _write_csv(
+        root / "archive" / "delisted" / "ABC_20200101_20201231_ARANDKEI.csv",
+        [("1", "ABC", "20200309", "10", "12", "9", "11", "10.5", "100", "9.5")],
+        header=columns,
+    )
+
+    inventory = discover_dataset(root)
+    result = next(iter_normalized_records(inventory))
+
+    assert inventory.files[0].symbol == "ABC"
+    assert result.bar is not None
+    assert result.bar.symbol == "ABC"
+    assert result.bar.trade_date.isoformat() == "2020-03-09"
+    assert result.bar.adjusted_close == 10.5
+    assert result.source_columns == columns
+    assert result.source_values[-1] == "9.5"
+
+
 def test_invalid_values_are_reported_without_silent_row_loss(
     tmp_path: Path,
 ) -> None:

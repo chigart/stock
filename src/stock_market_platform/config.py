@@ -87,6 +87,20 @@ class ClickHouseSettings(BaseModel):
         return value
 
 
+class DataLakeSettings(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    root: Path = PROJECT_ROOT / "data"
+
+    @field_validator("root", mode="before")
+    @classmethod
+    def resolve_root(cls, value: object) -> Path:
+        if not isinstance(value, (str, Path)) or not str(value).strip():
+            raise ValueError("data lake root must not be empty")
+        path = Path(value).expanduser()
+        return path if path.is_absolute() else PROJECT_ROOT / path
+
+
 class SparkSettings(BaseModel):
     model_config = ConfigDict(frozen=True, str_strip_whitespace=True)
 
@@ -206,6 +220,15 @@ def load_clickhouse_settings(
                 "CLICKHOUSE_RETRY_BACKOFF_SECONDS", "0.25"
             ),
         }
+    )
+
+
+def load_data_lake_settings(
+    environment: Mapping[str, str] | None = None,
+) -> DataLakeSettings:
+    values = _load_environment(environment)
+    return DataLakeSettings.model_validate(
+        {"root": values.get("DATA_LAKE_ROOT", "data")}
     )
 
 

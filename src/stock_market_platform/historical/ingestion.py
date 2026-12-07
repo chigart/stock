@@ -18,7 +18,7 @@ from stock_market_platform.historical.models import (
 )
 from stock_market_platform.historical.normalization import iter_normalized_records
 
-_BAR_TABLE = "historical_daily_bars"
+_BAR_TABLE = "historical_daily_bars_yearly"
 _CHECKPOINT_TABLE = "historical_ingestion_checkpoints"
 _BAR_COLUMNS = (
     "dataset_root",
@@ -43,6 +43,8 @@ _CHECKPOINT_COLUMNS = (
     "updated_at",
 )
 logger = logging.getLogger(__name__)
+_PROGRESS_LOG_INTERVAL = 100_000
+_FILE_PROGRESS_INTERVAL = 25
 
 
 class _HistoricalClickHouseQueryClient(Protocol):
@@ -186,7 +188,23 @@ class HistoricalClickHouseIngestor:
         file_errors = 0
         batches_inserted = 0
 
-        for file in inventory.files:
+        logger.info(
+            "Starting historical ClickHouse ingestion",
+            extra={"files": len(inventory.files), "batch_size": self._batch_size},
+        )
+        for file_index, file in enumerate(inventory.files, start=1):
+            if (
+                file_index > 1
+                and (file_index - 1) % _FILE_PROGRESS_INTERVAL == 0
+            ):
+                logger.info(
+                    "Historical ClickHouse ingestion progress: files_completed=%d/%d files_processed=%d files_skipped=%d rows_processed=%d",
+                    file_index - 1,
+                    len(inventory.files),
+                    files_processed,
+                    files_skipped,
+                    rows_processed,
+                )
             path = Path(inventory.root) / file.relative_path
             fingerprint = _file_fingerprint(path)
             checkpoint = self._checkpoint(dataset_root, file.relative_path)
@@ -207,6 +225,8 @@ class HistoricalClickHouseIngestor:
             first_invalid_source_row: int | None = None
             pending: list[HistoricalDailyBar] = []
             file_failed = False
+            file_rows_processed = 0
+            next_progress_log = _PROGRESS_LOG_INTERVAL
             for result in iter_normalized_records(_file_inventory(inventory, file)):
                 if result.source_row is None:
                     file_errors += 1
@@ -218,7 +238,15 @@ class HistoricalClickHouseIngestor:
                     continue
 
                 rows_processed += 1
+                file_rows_processed += 1
                 last_source_row = result.source_row
+                if file_rows_processed >= next_progress_log:
+                    logger.info(
+                        "ClickHouse ingestion file progress: %s rows_processed=%d",
+                        file.relative_path,
+                        file_rows_processed,
+                    )
+                    next_progress_log += _PROGRESS_LOG_INTERVAL
                 if result.bar is None:
                     invalid_rows += 1
                     if first_invalid_source_row is None:
@@ -273,7 +301,11 @@ class HistoricalClickHouseIngestor:
             issue_counts=dict(sorted(issue_counts.items())),
         )
         logger.info(
-            "Historical ClickHouse ingestion finished",
+            "Historical ClickHouse ingestion finished: files_processed=%d files_skipped=%d rows_processed=%d rows_inserted=%d",
+            report.files_processed,
+            report.files_skipped,
+            report.rows_processed,
+            report.rows_inserted,
             extra={"report": report.model_dump(mode="json")},
         )
         return report

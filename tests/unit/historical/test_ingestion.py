@@ -69,7 +69,7 @@ class _FakeClickHouseClient:
         column_names: Sequence[str],
     ) -> None:
         row_indexes = {column: index for index, column in enumerate(column_names)}
-        if table == "historical_daily_bars":
+        if table == "historical_daily_bars_yearly":
             self.bar_inserts += 1
             for row in rows:
                 source_row = row[row_indexes["source_row"]]
