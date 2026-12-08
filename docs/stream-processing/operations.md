@@ -164,6 +164,24 @@ opt-in external-provider tests by default. `make test-integration` runs tests
 that require the configured local services. No Alpaca credentials are needed
 for Spark tests.
 
+## Prometheus metrics
+
+When `make monitoring-up` is running, the streaming application exposes its
+Prometheus registry on `PROMETHEUS_SPARK_METRICS_PORT` (default `9465`). It
+reports bounded per-query input/processed records, invalid/duplicate/late
+records, batch duration, processing latency, last progress, and query status
+or failures. Kafka exporter metrics provide broker/topic availability and
+consumer-group lag; Spark's Structured Streaming source offsets remain in the
+durable Spark checkpoints and are not represented as a Kafka consumer group.
+
+The Spark Streaming dashboard and Prometheus rules are provisioned from the
+monitoring configuration. If the endpoint is unreachable, first check the
+Prometheus target at `host.docker.internal:9465`, then check application
+startup logs and the `PROMETHEUS_SPARK_METRICS_PORT` value. A metrics endpoint
+bind conflict is logged and does not prevent the Spark application from
+starting. See the [monitoring guide](../infrastructure.md#local-monitoring-and-observability)
+for the complete setup and alert thresholds.
+
 ## Troubleshooting
 
 - **Spark cannot find Java:** install a supported Java 17, 21, or 25 runtime and

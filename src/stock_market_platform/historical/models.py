@@ -146,6 +146,7 @@ class HistoricalLayerReport(BaseModel):
     rows_written: int = Field(ge=0)
     invalid_rows: int = Field(default=0, ge=0)
     duplicate_rows: int = Field(default=0, ge=0)
+    quality_issues: dict[str, int] = Field(default_factory=dict)
 
 
 class GoldDatasetReport(BaseModel):

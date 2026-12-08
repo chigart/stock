@@ -55,6 +55,7 @@ services:
     volumes:
       - clickhouse_data:/var/lib/clickhouse
       - ./clickhouse/config/config.d/memory.xml:/etc/clickhouse-server/config.d/memory.xml:ro
+      - ./clickhouse/config/config.d/prometheus.xml:/etc/clickhouse-server/config.d/prometheus.xml:ro
       - ./clickhouse/config/users.d/query-memory.xml:/etc/clickhouse-server/users.d/query-memory.xml:ro
       - ./clickhouse/init:/docker-entrypoint-initdb.d:ro
     networks:
@@ -143,6 +144,11 @@ services:
       AIRFLOW_CONN_SPARK_DEFAULT: '{"conn_type":"spark","host":"spark://host.docker.internal:7077"}'
       SPARK_STANDALONE_MASTER: spark://host.docker.internal:7077
       SPARK_DRIVER_HOST: ${AIRFLOW_SPARK_DRIVER_IP:-172.29.240.10}
+      AIRFLOW__METRICS__STATSD_ON: "true"
+      AIRFLOW__METRICS__STATSD_HOST: airflow-statsd-exporter
+      AIRFLOW__METRICS__STATSD_PORT: "9125"
+      AIRFLOW__METRICS__STATSD_PREFIX: airflow
+      PROMETHEUS_PUSHGATEWAY_URL: ${AIRFLOW_PROMETHEUS_PUSHGATEWAY_URL:-}
       TZ: ${TZ:-UTC}
     volumes: &airflow-volumes
       - ./airflow/airflow-db-url.sh:/opt/airflow/airflow-db-url.sh:ro
@@ -211,6 +217,16 @@ services:
     command: scheduler
     restart: unless-stopped
     mem_limit: 1536m
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          'airflow jobs check --job-type SchedulerJob --hostname "$${HOSTNAME}"',
+        ]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
 
   airflow-dag-processor:
     profiles:
@@ -229,6 +245,16 @@ services:
     command: dag-processor
     restart: unless-stopped
     mem_limit: 768m
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          'airflow jobs check --job-type DagProcessorJob --hostname "$${HOSTNAME}"',
+        ]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
 
   airflow-triggerer:
     profiles:
@@ -258,6 +284,201 @@ services:
       retries: 5
       start_period: 30s
 
+  prometheus:
+    profiles:
+      - monitoring
+    image: prom/prometheus:v3.5.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=${PROMETHEUS_RETENTION:-15d}
+      - --web.enable-lifecycle
+    ports:
+      - "127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"
+    volumes:
+      - ./monitoring/prometheus:/etc/prometheus:ro
+      - prometheus_data:/prometheus
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - infrastructure
+    restart: unless-stopped
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:9090/-/ready"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+
+  grafana:
+    profiles:
+      - monitoring
+    image: grafana/grafana:12.4.0
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?GRAFANA_ADMIN_PASSWORD is required}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    ports:
+      - "127.0.0.1:${GRAFANA_PORT:-3000}:3000"
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    networks:
+      - infrastructure
+    restart: unless-stopped
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://localhost:3000/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  pushgateway:
+    profiles:
+      - monitoring
+    image: prom/pushgateway:v1.11.2
+    command:
+      - --persistence.file=/pushgateway/metrics
+      - --persistence.interval=1m
+    ports:
+      - "127.0.0.1:${PUSHGATEWAY_PORT:-9091}:9091"
+    volumes:
+      - pushgateway_data:/pushgateway
+    networks:
+      - infrastructure
+    restart: unless-stopped
+    mem_limit: 128m
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:9091/-/healthy"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+
+  node-exporter:
+    profiles:
+      - monitoring
+    image: prom/node-exporter:v1.13.1
+    command:
+      - --path.procfs=/host/proc
+      - --path.sysfs=/host/sys
+      - --path.rootfs=/host/root
+      - --collector.filesystem.mount-points-exclude=^/(dev|proc|sys|host|etc)($$|/)
+    volumes:
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      - /:/host/root:ro,rslave
+    expose:
+      - "9100"
+    networks:
+      - infrastructure
+    restart: unless-stopped
+    mem_limit: 128m
+
+  cadvisor:
+    profiles:
+      - monitoring
+    image: ghcr.io/google/cadvisor:v0.61.1
+    command:
+      - --docker_only=true
+      - --store_container_labels=false
+      - --housekeeping_interval=30s
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /var/lib/docker:/var/lib/docker:ro
+      - /dev/disk:/dev/disk:ro
+    expose:
+      - "8080"
+    networks:
+      - infrastructure
+    restart: unless-stopped
+    mem_limit: 256m
+
+  kafka-exporter:
+    profiles:
+      - monitoring
+    image: danielqsj/kafka-exporter:v1.9.0
+    command:
+      - --kafka.server=kafka:9092
+      - --web.listen-address=:9308
+    expose:
+      - "9308"
+    networks:
+      - infrastructure
+    restart: unless-stopped
+    mem_limit: 128m
+
+  postgres-exporter:
+    profiles:
+      - monitoring
+    image: prometheuscommunity/postgres-exporter:v0.21.1
+    environment:
+      DATA_SOURCE_URI: postgres:5432/${POSTGRES_DATABASE:?POSTGRES_DATABASE is required}?sslmode=disable
+      DATA_SOURCE_USER: ${POSTGRES_APP_USER:?POSTGRES_APP_USER is required}
+      DATA_SOURCE_PASS: ${POSTGRES_APP_PASSWORD:?POSTGRES_APP_PASSWORD is required}
+      PG_EXPORTER_AUTO_DISCOVER_DATABASES: "false"
+    expose:
+      - "9187"
+    networks:
+      - infrastructure
+    restart: unless-stopped
+    mem_limit: 128m
+
+  airflow-statsd-exporter:
+    profiles:
+      - airflow
+      - monitoring
+    image: prom/statsd-exporter:v0.28.0
+    command:
+      - --statsd.mapping-config=/etc/statsd/statsd.yml
+    volumes:
+      - ./monitoring/statsd:/etc/statsd:ro
+    expose:
+      - "9102"
+      - "9125/udp"
+    networks:
+      - infrastructure
+    restart: unless-stopped
+    mem_limit: 128m
+
+  docker-socket-proxy:
+    profiles:
+      - monitoring
+    image: tecnativa/docker-socket-proxy:0.3.0
+    environment:
+      CONTAINERS: "1"
+      PING: "1"
+      POST: "0"
+      VERSION: "1"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    expose:
+      - "2375"
+    networks:
+      - infrastructure
+    restart: unless-stopped
+    mem_limit: 64m
+
+  docker-health-exporter:
+    profiles:
+      - monitoring
+    build:
+      context: ./monitoring/docker-health-exporter
+    environment:
+      COMPOSE_PROJECT_NAME: ${COMPOSE_PROJECT_NAME:-stock}
+      DOCKER_API_URL: http://docker-socket-proxy:2375
+    depends_on:
+      - docker-socket-proxy
+    expose:
+      - "9417"
+    networks:
+      - infrastructure
+    restart: unless-stopped
+    mem_limit: 64m
+
 networks:
   infrastructure:
     driver: bridge
@@ -272,3 +493,6 @@ volumes:
   clickhouse_data:
   postgres_data:
   airflow_logs:
+  prometheus_data:
+  grafana_data:
+  pushgateway_data:

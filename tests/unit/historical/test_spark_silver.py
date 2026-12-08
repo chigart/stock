@@ -1,11 +1,19 @@
 import csv
 import json
+import logging
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
+from typing import cast
 
-from stock_market_platform.historical import discover_dataset, spark_silver_job
+from pyspark.sql import SparkSession
+
+from stock_market_platform.historical import (
+    discover_dataset,
+    spark_silver,
+    spark_silver_job,
+)
 from stock_market_platform.historical.bronze import BronzeParquetIngestor
 from stock_market_platform.historical.spark_silver import (
     SparkSilverTransformer,
@@ -69,6 +77,46 @@ def test_spark_silver_validates_deduplicates_and_is_replay_safe(
     assert isinstance(instrument_key, str)
     assert len(instrument_key) == 64
     assert len(silver_files(lake_root)) == 1
+
+
+def test_spark_silver_logs_input_progress(
+    caplog,
+    monkeypatch,
+    tmp_path: Path,
+) -> None:
+    raw_root = tmp_path / "raw"
+    _write_rows(
+        raw_root / "nasdaq" / "ABC.csv",
+        [("02-01-2020", "9", "10", "100", "12", "11", "10.5")],
+    )
+    lake_root = tmp_path / "lake"
+    BronzeParquetIngestor(root=lake_root).ingest(discover_dataset(raw_root))
+
+    def missing_schema_frame(
+        *args: object,
+        **kwargs: object,
+    ) -> tuple[None, tuple[str, ...], tuple[str, ...]]:
+        del args, kwargs
+        return None, ("required_column",), ()
+
+    monkeypatch.setattr(
+        spark_silver,
+        "build_silver_frame",
+        missing_schema_frame,
+    )
+
+    with caplog.at_level(
+        logging.INFO,
+        logger="stock_market_platform.historical.spark_silver",
+    ):
+        report = SparkSilverTransformer(
+            cast(SparkSession, None),
+            root=lake_root,
+        ).transform()
+
+    assert report.files_processed == 1
+    assert "Starting Spark Silver transformation: source_files=1" in caplog.text
+    assert "Spark Silver progress: input 1/1" in caplog.text
 
 
 def test_spark_silver_selection_is_deterministic_and_preserves_decimal_text(

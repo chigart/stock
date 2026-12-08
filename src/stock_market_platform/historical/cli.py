@@ -31,7 +31,11 @@ from stock_market_platform.historical import (
     run_historical_pipeline,
     write_json_report,
 )
-from stock_market_platform.historical.marts import refresh_marts
+from stock_market_platform.historical.marts import (
+    mart_row_count_metrics,
+    refresh_marts,
+)
+from stock_market_platform.observability import observe_pipeline_stage
 from stock_market_platform.spark.session import create_batch_spark_session
 
 logger = logging.getLogger(__name__)
@@ -203,10 +207,13 @@ def _ingest(args: argparse.Namespace) -> int:
     settings = load_clickhouse_settings()
     client = ClickHouseClient(settings)
     try:
-        report = HistoricalClickHouseIngestor(
-            client,
-            batch_size=args.batch_size or settings.insert_batch_size,
-        ).ingest(inventory)
+        report = observe_pipeline_stage(
+            "historical_ingest",
+            lambda: HistoricalClickHouseIngestor(
+                client,
+                batch_size=args.batch_size or settings.insert_batch_size,
+            ).ingest(inventory),
+        )
     finally:
         client.close()
 
@@ -243,12 +250,24 @@ def _lake_root(args: argparse.Namespace) -> Path:
 
 
 def _bronze(args: argparse.Namespace) -> int:
-    report = BronzeParquetIngestor(
-        root=_lake_root(args),
-        batch_size=args.batch_size,
-    ).ingest(
-        _inventory(args),
-        sample_fraction=args.sample_fraction,
+    inventory = _inventory(args)
+    observe_pipeline_stage(
+        "raw",
+        lambda: {
+            "files_processed": len(inventory.files),
+            "rows_processed": sum(file.row_count for file in inventory.files),
+            "rows_written": 0,
+        },
+    )
+    report = observe_pipeline_stage(
+        "bronze",
+        lambda: BronzeParquetIngestor(
+            root=_lake_root(args),
+            batch_size=args.batch_size,
+        ).ingest(
+            inventory,
+            sample_fraction=args.sample_fraction,
+        ),
     )
     _emit_model(report, args.output)
     return 0
@@ -257,16 +276,19 @@ def _bronze(args: argparse.Namespace) -> int:
 def _silver(args: argparse.Namespace) -> int:
     spark = create_batch_spark_session(load_spark_settings())
     try:
-        report = SparkSilverTransformer(
-            spark,
-            root=_lake_root(args),
-            batch_size=args.batch_size,
-        ).transform(
-            categories=args.categories,
-            symbols=args.symbols,
-            files=args.files,
-            start_date=args.start_date,
-            end_date=args.end_date,
+        report = observe_pipeline_stage(
+            "silver",
+            lambda: SparkSilverTransformer(
+                spark,
+                root=_lake_root(args),
+                batch_size=args.batch_size,
+            ).transform(
+                categories=args.categories,
+                symbols=args.symbols,
+                files=args.files,
+                start_date=args.start_date,
+                end_date=args.end_date,
+            ),
         )
     finally:
         spark.stop()
@@ -278,10 +300,13 @@ def _warehouse(args: argparse.Namespace) -> int:
     client = ClickHouseClient(load_clickhouse_settings())
     try:
         client.initialize_schema()
-        report = load_silver_to_clickhouse(
-            client,
-            root=_lake_root(args),
-            batch_size=args.batch_size,
+        report = observe_pipeline_stage(
+            "core",
+            lambda: load_silver_to_clickhouse(
+                client,
+                root=_lake_root(args),
+                batch_size=args.batch_size,
+            ),
         )
     finally:
         client.close()
@@ -294,7 +319,13 @@ def _marts() -> int:
     client = ClickHouseClient(load_clickhouse_settings())
     try:
         client.initialize_schema()
-        tables = refresh_marts(client)
+        tables = observe_pipeline_stage(
+            "marts",
+            lambda: refresh_marts(client),
+            metric_reader=lambda refreshed: mart_row_count_metrics(
+                client, refreshed
+            ),
+        )
     finally:
         client.close()
     print(json.dumps({"marts_refreshed": tables}, indent=2))

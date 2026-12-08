@@ -3,6 +3,7 @@ from datetime import datetime, timedelta, timezone
 
 import msgpack
 import pytest
+from prometheus_client import REGISTRY, generate_latest
 
 from stock_market_platform.events import MarketEvent
 from stock_market_platform.ingestion.pipeline import KafkaIngestionPipeline
@@ -96,6 +97,12 @@ def test_ingestion_publishes_raw_before_canonical_and_preserves_envelope() -> No
     assert pipeline.statistics.raw_published == 1
     assert pipeline.statistics.normalized_published == 1
     assert pipeline.statistics.received_by_type == {"trade": 1}
+    metrics = generate_latest(REGISTRY).decode()
+    assert 'stock_ingestion_messages_total{message_type="trade",outcome="received"}' in metrics
+    assert (
+        'stock_ingestion_messages_total{message_type="trade",'
+        'outcome="normalized_published"}'
+    ) in metrics
 
 
 def test_test_stream_records_are_marked_raw_only() -> None:

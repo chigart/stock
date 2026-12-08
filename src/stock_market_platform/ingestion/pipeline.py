@@ -11,8 +11,29 @@ from datetime import datetime, timedelta, timezone
 from typing import Generic, Protocol, TypeVar
 
 from stock_market_platform.events import MarketEvent
+from stock_market_platform.observability import (
+    INGESTION_ERRORS,
+    INGESTION_EVENT_LATENCY,
+    INGESTION_LAST_EVENT,
+    INGESTION_MESSAGES,
+)
 
 logger = logging.getLogger(__name__)
+_METRIC_MESSAGE_TYPES = frozenset(
+    {
+        "trade",
+        "quote",
+        "minute_bar",
+        "updated_bar",
+        "trade_correction",
+        "trade_cancellation",
+        "trade_cancel_error",
+    }
+)
+
+
+def _metric_message_type(message_type: str) -> str:
+    return message_type if message_type in _METRIC_MESSAGE_TYPES else "other"
 
 
 class RawIngestionMessage(Protocol):
@@ -127,6 +148,7 @@ class KafkaIngestionPipeline(Generic[RawMessageT]):
     def record_validation_error(self, error: Exception) -> None:
         with self._statistics_lock:
             self._validation_errors += 1
+        INGESTION_ERRORS.labels(error_type="validation").inc()
         logger.warning("Invalid Alpaca market-data message: %s", error)
 
     def record_disconnect(self, disconnected_at: datetime) -> None:
@@ -183,6 +205,10 @@ class KafkaIngestionPipeline(Generic[RawMessageT]):
         event_time = self._utc(message.provider_event_time)
         received_at = self._utc(message.received_at)
         latency = received_at - event_time
+        metric_type = _metric_message_type(message_type)
+        INGESTION_MESSAGES.labels(metric_type, "received").inc()
+        INGESTION_EVENT_LATENCY.set(latency.total_seconds())
+        INGESTION_LAST_EVENT.set(event_time.timestamp())
         with self._statistics_lock:
             self._received_by_type[message_type] += 1
             self._last_event_time = event_time
@@ -220,6 +246,7 @@ class KafkaIngestionPipeline(Generic[RawMessageT]):
         except Exception:
             with self._statistics_lock:
                 self._producer_errors += 1
+            INGESTION_ERRORS.labels(error_type="producer").inc()
             logger.exception(
                 "Raw provider message delivery failed",
                 extra={
@@ -231,6 +258,7 @@ class KafkaIngestionPipeline(Generic[RawMessageT]):
             raise
         with self._statistics_lock:
             self._raw_published += 1
+        INGESTION_MESSAGES.labels(metric_type, "raw_published").inc()
 
         try:
             event = self._normalize(message)
@@ -238,6 +266,7 @@ class KafkaIngestionPipeline(Generic[RawMessageT]):
             with self._statistics_lock:
                 self._normalization_errors += 1
                 self._validation_errors += 1
+            INGESTION_ERRORS.labels(error_type="normalization").inc()
             logger.exception(
                 "Provider message normalization failed",
                 extra={"message_type": message_type, "symbol": symbol},
@@ -247,6 +276,7 @@ class KafkaIngestionPipeline(Generic[RawMessageT]):
         if event is None:
             with self._statistics_lock:
                 self._raw_only_by_type[message_type] += 1
+            INGESTION_MESSAGES.labels(metric_type, "raw_only").inc()
             logger.info(
                 "Provider message retained without canonical publishing",
                 extra={"message_type": message_type, "symbol": symbol},
@@ -258,6 +288,7 @@ class KafkaIngestionPipeline(Generic[RawMessageT]):
         except Exception:
             with self._statistics_lock:
                 self._producer_errors += 1
+            INGESTION_ERRORS.labels(error_type="producer").inc()
             logger.exception(
                 "Canonical market event delivery failed",
                 extra={
@@ -268,6 +299,7 @@ class KafkaIngestionPipeline(Generic[RawMessageT]):
             raise
         with self._statistics_lock:
             self._normalized_published += 1
+        INGESTION_MESSAGES.labels(metric_type, "normalized_published").inc()
 
     @staticmethod
     def _utc(value: datetime) -> datetime:

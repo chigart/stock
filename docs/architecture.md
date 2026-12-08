@@ -187,3 +187,11 @@ cloud services or paid hosting.
 
 See the [infrastructure guide](infrastructure.md) for service versions,
 configuration, resource limits, and operating procedures.
+
+Local observability is an opt-in Compose profile. Prometheus scrapes host,
+container, infrastructure, Airflow, ingestion, and Spark metrics; Grafana
+provisions dashboards and Prometheus evaluates local alert rules. Short-lived
+historical pipeline stages publish bounded final metrics through a persistent
+Pushgateway. Monitoring has no dependency from the data services and does not
+make their execution depend on metric delivery. See the [monitoring guide](infrastructure.md#local-monitoring-and-observability)
+for exporters, dashboards, labels, alert thresholds, and troubleshooting.

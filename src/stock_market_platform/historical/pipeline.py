@@ -12,10 +12,12 @@ from stock_market_platform.historical.gold import (
 )
 from stock_market_platform.historical.marts import (
     MartsWarehouseClient,
+    mart_row_count_metrics,
     refresh_marts,
 )
 from stock_market_platform.historical.models import (
     DatasetInventory,
+    HistoricalLayerReport,
     HistoricalPipelineReport,
 )
 from stock_market_platform.historical.spark_silver import SparkSilverTransformer
@@ -23,6 +25,7 @@ from stock_market_platform.historical.warehouse import (
     HistoricalWarehouseClient,
     load_silver_to_clickhouse,
 )
+from stock_market_platform.observability import observe_pipeline_stage
 from stock_market_platform.spark.session import create_batch_spark_session
 
 logger = logging.getLogger(__name__)
@@ -64,34 +67,68 @@ def run_historical_pipeline(
         },
     )
     logger.info("Starting historical pipeline stage: Bronze")
-    bronze = BronzeParquetIngestor(root=root, batch_size=batch_size).ingest(
-        inventory,
-        sample_fraction=sample_fraction,
+    raw_rows = sum(file.row_count for file in inventory.files)
+    observe_pipeline_stage(
+        "raw",
+        lambda: HistoricalLayerReport(
+            layer="raw",
+            files_processed=len(inventory.files),
+            files_skipped=0,
+            rows_processed=raw_rows,
+            rows_written=0,
+        ),
+    )
+    bronze = observe_pipeline_stage(
+        "bronze",
+        lambda: BronzeParquetIngestor(root=root, batch_size=batch_size).ingest(
+            inventory,
+            sample_fraction=sample_fraction,
+        ),
     )
     logger.info("Starting historical pipeline stage: Silver")
     spark = create_batch_spark_session()
+    spark_context = spark.sparkContext
+    logger.info(
+        "Spark Silver session ready: application_id=%s ui=%s",
+        spark_context.applicationId,
+        spark_context.uiWebUrl or "unavailable",
+        extra={
+            "spark_application_id": spark_context.applicationId,
+            "spark_ui_url": spark_context.uiWebUrl,
+        },
+    )
     try:
-        silver = SparkSilverTransformer(
-            spark,
-            root=root,
-            batch_size=batch_size,
-        ).transform(
-            categories=categories,
-            symbols=symbols,
-            files=files,
-            start_date=start_date,
-            end_date=end_date,
+        silver = observe_pipeline_stage(
+            "silver",
+            lambda: SparkSilverTransformer(
+                spark,
+                root=root,
+                batch_size=batch_size,
+            ).transform(
+                categories=categories,
+                symbols=symbols,
+                files=files,
+                start_date=start_date,
+                end_date=end_date,
+            ),
         )
     finally:
         spark.stop()
     logger.info("Starting historical pipeline stage: ClickHouse warehouse")
-    warehouse = load_silver_to_clickhouse(
-        client,
-        root=root,
-        batch_size=batch_size,
+    warehouse = observe_pipeline_stage(
+        "core",
+        lambda: load_silver_to_clickhouse(
+            client,
+            root=root,
+            batch_size=batch_size,
+        ),
     )
     logger.info("Starting historical pipeline stage: analytical marts")
-    marts = refresh_marts(client)
+    marts = observe_pipeline_stage(
+        "marts",
+        lambda: refresh_marts(client),
+        metric_reader=lambda tables: mart_row_count_metrics(client, tables),
+    )
     logger.info("Starting historical pipeline stage: Gold")
     gold = export_gold_datasets(
         client,

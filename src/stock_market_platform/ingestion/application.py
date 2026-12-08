@@ -17,6 +17,7 @@ from stock_market_platform.kafka.producer import (
     KafkaDeliveryError,
     KafkaEventProducer,
 )
+from stock_market_platform.observability import start_metrics_server_from_env
 from stock_market_platform.providers.alpaca.client import AlpacaClient
 from stock_market_platform.providers.alpaca.config import AlpacaSettings
 from stock_market_platform.providers.alpaca.handlers import Clock, utc_now
@@ -86,6 +87,7 @@ class AlpacaIngestionApplication:
 
     def run(self) -> None:
         """Run until stopped, then drain the stream and flush Kafka delivery."""
+        start_metrics_server_from_env("PROMETHEUS_INGESTION_METRICS_PORT")
         failure: BaseException | None = None
         cleanup_errors: list[Exception] = []
         prior_handlers: dict[signal.Signals, SignalHandler] = {}

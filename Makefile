@@ -8,7 +8,8 @@ KAFKA_COMPOSE := PROJECT_ROOT_HOST=$(CURDIR) AIRFLOW_UID=$(shell id -u) docker c
 	clickhouse-init stream-start stream-status stream-stop test-unit test-integration \
 	test-clickhouse-integration test-ingestion test-spark test-spark-integration \
 	lint spark-setup spark-standalone-start spark-standalone-status \
-	spark-standalone-stop airflow-up airflow-down
+	spark-standalone-stop airflow-up airflow-down monitoring-up monitoring-down \
+	monitoring-status
 
 help: ## Show available targets
 	@awk 'BEGIN {FS = ":.*##"} /^[a-zA-Z0-9_-]+:.*##/ {printf "  %-20s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -62,12 +63,27 @@ airflow-up: ## Start Airflow and its host Spark Standalone integration
 	@$(MAKE) up
 	@$(KAFKA_COMPOSE) exec -T postgres /docker-entrypoint-initdb.d/01-create-app-user.sh
 	@./scripts/spark-standalone.sh start
-	@$(KAFKA_COMPOSE) --profile airflow up -d airflow-init airflow-api-server airflow-scheduler airflow-dag-processor airflow-triggerer
+	@$(KAFKA_COMPOSE) --profile airflow up -d airflow-init airflow-api-server airflow-scheduler airflow-dag-processor airflow-triggerer airflow-statsd-exporter
 	@$(KAFKA_COMPOSE) --profile airflow ps airflow-api-server airflow-scheduler airflow-dag-processor airflow-triggerer
 
 airflow-down: ## Stop Airflow and the host Spark Standalone services
-	@$(KAFKA_COMPOSE) --profile airflow stop airflow-api-server airflow-scheduler airflow-dag-processor airflow-triggerer airflow-init
+	@$(KAFKA_COMPOSE) --profile airflow stop airflow-api-server airflow-scheduler airflow-dag-processor airflow-triggerer airflow-init airflow-statsd-exporter
 	@./scripts/spark-standalone.sh stop
+
+monitoring-up: ## Start the optional local monitoring stack
+	@$(KAFKA_COMPOSE) --profile monitoring up -d prometheus grafana pushgateway \
+		node-exporter cadvisor docker-socket-proxy docker-health-exporter \
+		kafka-exporter postgres-exporter airflow-statsd-exporter
+
+monitoring-down: ## Stop monitoring services without deleting their data
+	@$(KAFKA_COMPOSE) --profile monitoring stop prometheus grafana pushgateway \
+		node-exporter cadvisor docker-health-exporter docker-socket-proxy \
+		kafka-exporter postgres-exporter airflow-statsd-exporter
+
+monitoring-status: ## Show monitoring service status
+	@$(KAFKA_COMPOSE) --profile monitoring ps prometheus grafana pushgateway \
+		node-exporter cadvisor docker-health-exporter docker-socket-proxy \
+		kafka-exporter postgres-exporter airflow-statsd-exporter
 
 kafka-topics-init: ## Create and verify the required Kafka topics
 	@python -m stock_market_platform topics init

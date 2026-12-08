@@ -208,8 +208,13 @@ class SparkSilverTransformer:
         )
         files_processed = files_skipped = rows_processed = rows_written = 0
         invalid_rows = duplicate_rows = 0
+        logger.info(
+            "Starting Spark Silver transformation: source_files=%d",
+            len(source_entries),
+            extra={"source_files": len(source_entries)},
+        )
 
-        for source_file, entry in source_entries:
+        for file_index, (source_file, entry) in enumerate(source_entries, start=1):
             source_columns = entry.get("source_columns")
             output_file = entry.get("output_file")
             bronze_fingerprint = entry.get("artifact_fingerprint")
@@ -224,6 +229,29 @@ class SparkSilverTransformer:
                 or not isinstance(symbol, str)
             ):
                 raise ValueError(f"Invalid Bronze manifest entry for {source_file}")
+
+            logger.info(
+                "Spark Silver progress: input %d/%d, processed=%d skipped=%d "
+                "rows_processed=%d rows_written=%d category=%s symbol=%s",
+                file_index,
+                len(source_entries),
+                files_processed,
+                files_skipped,
+                rows_processed,
+                rows_written,
+                category,
+                symbol,
+                extra={
+                    "file_index": file_index,
+                    "total_files": len(source_entries),
+                    "files_processed": files_processed,
+                    "files_skipped": files_skipped,
+                    "rows_processed": rows_processed,
+                    "rows_written": rows_written,
+                    "category": category,
+                    "symbol": symbol,
+                },
+            )
 
             fingerprint = hashlib.sha256(
                 (
@@ -373,8 +401,15 @@ class SparkSilverTransformer:
             files_manifest[source_file] = file_entry
             write_json_atomic(manifest_path, manifest)
 
-        manifest["quality_summary"] = _quality_summary(files_manifest)
+        quality_summary = _quality_summary(files_manifest)
+        manifest["quality_summary"] = quality_summary
         write_json_atomic(manifest_path, manifest)
+        quality_issues = quality_summary.get("issue_counts")
+        if not isinstance(quality_issues, dict) or any(
+            not isinstance(code, str) or type(count) is not int
+            for code, count in quality_issues.items()
+        ):
+            raise RuntimeError("Silver quality summary contains invalid issue counts")
         report = HistoricalLayerReport(
             layer="silver",
             files_processed=files_processed,
@@ -383,6 +418,7 @@ class SparkSilverTransformer:
             rows_written=rows_written,
             invalid_rows=invalid_rows,
             duplicate_rows=duplicate_rows,
+            quality_issues=quality_issues,
         )
         logger.info(
             "Spark Silver transformation finished: files_processed=%d files_skipped=%d rows_processed=%d rows_written=%d",

@@ -1,0 +1,17 @@
+{
+  "uid": "stock-pipeline-overview",
+  "title": "Data Pipeline Overview",
+  "tags": ["stock", "pipeline"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "30s",
+  "time": {"from": "now-30d", "to": "now"},
+  "panels": [
+    {"id": 1, "title": "Last run status (1 = success)", "type": "state-timeline", "gridPos": {"x": 0, "y": 0, "w": 24, "h": 8}, "datasource": {"type": "prometheus", "uid": "prometheus"}, "targets": [{"expr": "stock_pipeline_stage_last_run_success{stage=~\"raw|bronze|silver|core|marts\"}", "legendFormat": "{{stage}}"}]},
+    {"id": 2, "title": "Time since last success (seconds)", "type": "timeseries", "gridPos": {"x": 0, "y": 8, "w": 12, "h": 8}, "datasource": {"type": "prometheus", "uid": "prometheus"}, "targets": [{"expr": "time() - stock_pipeline_stage_last_success_timestamp_seconds{stage=~\"raw|bronze|silver|core|marts\"}", "legendFormat": "{{stage}}"}]},
+    {"id": 3, "title": "Rows processed and written by stage", "type": "timeseries", "gridPos": {"x": 12, "y": 8, "w": 12, "h": 8}, "datasource": {"type": "prometheus", "uid": "prometheus"}, "targets": [{"expr": "stock_pipeline_stage_rows_processed{stage=~\"raw|bronze|silver|core|marts\"}", "legendFormat": "{{stage}} processed"}, {"expr": "stock_pipeline_stage_rows_written{stage=~\"raw|bronze|silver|core|marts\"}", "legendFormat": "{{stage}} written"}]},
+    {"id": 4, "title": "Latest stage duration (seconds)", "type": "timeseries", "gridPos": {"x": 0, "y": 16, "w": 12, "h": 8}, "datasource": {"type": "prometheus", "uid": "prometheus"}, "targets": [{"expr": "stock_pipeline_stage_last_run_duration_seconds{stage=~\"raw|bronze|silver|core|marts\"}", "legendFormat": "{{stage}}"}]},
+    {"id": 5, "title": "Silver data-quality findings", "type": "timeseries", "gridPos": {"x": 12, "y": 16, "w": 12, "h": 8}, "datasource": {"type": "prometheus", "uid": "prometheus"}, "targets": [{"expr": "stock_pipeline_quality_issues{stage=\"silver\",issue_type=~\"missing_value|invalid_price|invalid_volume|invalid_ohlc\"}", "legendFormat": "{{issue_type}}"}, {"expr": "stock_pipeline_stage_duplicate_rows{stage=\"silver\"}", "legendFormat": "duplicate rows"}]}
+  ]
+}

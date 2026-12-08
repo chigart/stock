@@ -1,0 +1,16 @@
+{
+  "uid": "stock-spark-streaming",
+  "title": "Spark Streaming",
+  "tags": ["stock", "spark", "streaming"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "15s",
+  "time": {"from": "now-6h", "to": "now"},
+  "panels": [
+    {"id": 1, "title": "Records per microbatch", "type": "timeseries", "gridPos": {"x": 0, "y": 0, "w": 12, "h": 8}, "datasource": {"type": "prometheus", "uid": "prometheus"}, "targets": [{"expr": "stock_spark_input_records_per_batch", "legendFormat": "{{query_name}} input"}, {"expr": "stock_spark_processed_records_per_batch", "legendFormat": "{{query_name}} processed"}]},
+    {"id": 2, "title": "Invalid, duplicate, and late records", "type": "timeseries", "gridPos": {"x": 12, "y": 0, "w": 12, "h": 8}, "datasource": {"type": "prometheus", "uid": "prometheus"}, "targets": [{"expr": "stock_spark_invalid_records_per_batch", "legendFormat": "{{query_name}} invalid"}, {"expr": "stock_spark_duplicate_records_per_batch", "legendFormat": "{{query_name}} duplicate"}, {"expr": "stock_spark_late_records_per_batch", "legendFormat": "{{query_name}} late"}]},
+    {"id": 3, "title": "Batch duration and processing latency (seconds)", "type": "timeseries", "gridPos": {"x": 0, "y": 8, "w": 12, "h": 8}, "datasource": {"type": "prometheus", "uid": "prometheus"}, "targets": [{"expr": "stock_spark_batch_duration_seconds", "legendFormat": "{{query_name}} duration"}, {"expr": "stock_spark_processing_latency_seconds", "legendFormat": "{{query_name}} processing"}]},
+    {"id": 4, "title": "Query active status", "type": "stat", "gridPos": {"x": 12, "y": 8, "w": 12, "h": 8}, "datasource": {"type": "prometheus", "uid": "prometheus"}, "targets": [{"expr": "stock_spark_query_status", "legendFormat": "{{query_name}}"}]}
+  ]
+}

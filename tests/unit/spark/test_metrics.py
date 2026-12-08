@@ -4,6 +4,7 @@ from typing import Any, cast
 from uuid import uuid4
 
 import pytest
+from prometheus_client import REGISTRY, generate_latest
 
 pytest.importorskip("pyspark")
 
@@ -54,6 +55,10 @@ def test_event_time_listener_logs_watermark_and_dropped_rows(caplog) -> None:
     assert record.__dict__["batch_duration_ms"] == 1200
     assert record.__dict__["processing_latency_ms"] == 900
     assert record.__dict__["kafka_publish_errors"] == 0
+
+    metrics = generate_latest(REGISTRY).decode()
+    assert 'stock_spark_input_records_per_batch{query_name="processed-trades"}' in metrics
+    assert 'stock_spark_late_records_per_batch{query_name="processed-trades"} 3.0' in metrics
 
 
 def test_invalid_record_count_is_reported_from_observed_metrics(caplog) -> None:

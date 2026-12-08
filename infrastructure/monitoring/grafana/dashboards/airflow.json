@@ -1,0 +1,16 @@
+{
+  "uid": "stock-airflow",
+  "title": "Airflow",
+  "tags": ["stock", "airflow"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "30s",
+  "time": {"from": "now-24h", "to": "now"},
+  "panels": [
+    {"id": 1, "title": "Scheduler heartbeat timestamp", "type": "stat", "gridPos": {"x": 0, "y": 0, "w": 12, "h": 6}, "datasource": {"type": "prometheus", "uid": "prometheus"}, "targets": [{"expr": "airflow_scheduler_heartbeat", "legendFormat": "heartbeat"}]},
+    {"id": 2, "title": "DAG import errors", "type": "stat", "gridPos": {"x": 12, "y": 0, "w": 12, "h": 6}, "datasource": {"type": "prometheus", "uid": "prometheus"}, "targets": [{"expr": "airflow_dag_processing_import_errors", "legendFormat": "errors"}]},
+    {"id": 3, "title": "Executor queued and running tasks", "type": "timeseries", "gridPos": {"x": 0, "y": 6, "w": 12, "h": 8}, "datasource": {"type": "prometheus", "uid": "prometheus"}, "targets": [{"expr": "airflow_executor_queued_tasks", "legendFormat": "queued"}, {"expr": "airflow_executor_running_tasks", "legendFormat": "running"}]},
+    {"id": 4, "title": "Task states", "type": "timeseries", "gridPos": {"x": 12, "y": 6, "w": 12, "h": 8}, "datasource": {"type": "prometheus", "uid": "prometheus"}, "targets": [{"expr": "airflow_task_instance_finishes_total", "legendFormat": "{{dag_id}} / {{task_id}} / {{state}}"}]}
+  ]
+}

@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError, model_validator
 
 from stock_market_platform.config import load_spark_settings
 from stock_market_platform.historical.spark_silver import SparkSilverTransformer
+from stock_market_platform.observability import observe_pipeline_stage
 from stock_market_platform.spark.session import create_batch_spark_session
 
 logger = logging.getLogger(__name__)
@@ -78,16 +79,19 @@ def run_silver_job(
     settings = load_spark_settings()
     spark = create_batch_spark_session(settings)
     try:
-        report = SparkSilverTransformer(
-            spark,
-            root=root,
-            batch_size=batch_size,
-        ).transform(
-            categories=selection.categories,
-            symbols=selection.symbols,
-            files=selection.files,
-            start_date=selection.start_date,
-            end_date=selection.end_date,
+        report = observe_pipeline_stage(
+            "silver",
+            lambda: SparkSilverTransformer(
+                spark,
+                root=root,
+                batch_size=batch_size,
+            ).transform(
+                categories=selection.categories,
+                symbols=selection.symbols,
+                files=selection.files,
+                start_date=selection.start_date,
+                end_date=selection.end_date,
+            ),
         )
     finally:
         spark.stop()

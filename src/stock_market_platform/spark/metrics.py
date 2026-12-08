@@ -1,9 +1,26 @@
 """Structured Streaming event-time metrics."""
 
+from __future__ import annotations
+
 import logging
+import time
 from collections.abc import Mapping
 from typing import TYPE_CHECKING
 from uuid import UUID
+
+from stock_market_platform.observability import (
+    SPARK_BATCH_DURATION,
+    SPARK_DUPLICATE_PER_BATCH,
+    SPARK_INPUT_PER_BATCH,
+    SPARK_INPUT_RECORDS,
+    SPARK_INVALID_PER_BATCH,
+    SPARK_LATE_PER_BATCH,
+    SPARK_PROCESSED_PER_BATCH,
+    SPARK_PROCESSING_LATENCY,
+    SPARK_QUERY_FAILURES,
+    SPARK_QUERY_LAST_PROGRESS,
+    SPARK_QUERY_STATUS,
+)
 
 if TYPE_CHECKING:
     from pyspark.sql import DataFrame, SparkSession
@@ -60,6 +77,7 @@ def register_event_time_metrics(spark: SparkSession) -> None:
         def onQueryStarted(self, event: QueryStartedEvent) -> None:
             query_name = event.name or str(event.id)
             query_names[event.runId] = query_name
+            SPARK_QUERY_STATUS.labels(query_name).set(1)
             logger.info(
                 "Spark streaming query started",
                 extra={
@@ -87,6 +105,31 @@ def register_event_time_metrics(spark: SparkSession) -> None:
                     0, valid_records - processed_records - late_rows
                 )
             durations = progress.durationMs
+            input_records = int(getattr(progress, "numInputRows", 0))
+            processed_records = (
+                processed_records
+                if processed_records is not None
+                else input_records
+            )
+            SPARK_INPUT_RECORDS.labels(progress.name).inc(input_records)
+            SPARK_INPUT_PER_BATCH.labels(progress.name).set(input_records)
+            SPARK_PROCESSED_PER_BATCH.labels(progress.name).set(processed_records)
+            SPARK_INVALID_PER_BATCH.labels(progress.name).set(
+                invalid_records or 0
+            )
+            SPARK_DUPLICATE_PER_BATCH.labels(progress.name).set(
+                duplicate_records or 0
+            )
+            SPARK_LATE_PER_BATCH.labels(progress.name).set(late_rows)
+            SPARK_BATCH_DURATION.labels(progress.name).set(
+                (durations.get("triggerExecution") or 0) / 1000
+            )
+            SPARK_PROCESSING_LATENCY.labels(progress.name).set(
+                (durations.get("addBatch") or 0) / 1000
+            )
+            SPARK_QUERY_LAST_PROGRESS.labels(progress.name).set(
+                time.time()
+            )
             logger.info(
                 "Spark streaming batch processed",
                 extra={
@@ -108,6 +151,7 @@ def register_event_time_metrics(spark: SparkSession) -> None:
 
         def onQueryTerminated(self, event: QueryTerminatedEvent) -> None:
             query_name = query_names.pop(event.runId, str(event.id))
+            SPARK_QUERY_STATUS.labels(query_name).set(0)
             error = event.exception
             if error is None:
                 logger.info(
@@ -122,6 +166,7 @@ def register_event_time_metrics(spark: SparkSession) -> None:
                 return
 
             kafka_error = _is_kafka_error(error)
+            SPARK_QUERY_FAILURES.labels(query_name).inc()
             logger.error(
                 "Spark streaming query terminated with an error",
                 extra={

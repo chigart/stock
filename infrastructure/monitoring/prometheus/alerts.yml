@@ -1,0 +1,186 @@
+groups:
+  - name: infrastructure
+    rules:
+      - alert: MonitoringTargetUnavailable
+        expr: up{job=~"host|containers|docker-health|kafka|clickhouse|postgresql|airflow"} == 0
+        for: 3m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Monitoring target {{ $labels.job }} is unavailable"
+          description: "Prometheus has failed to scrape this target for at least 3 minutes."
+
+      - alert: DataServiceContainerStopped
+        expr: stock_container_running{service=~"kafka|clickhouse|postgres"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Required data service {{ $labels.service }} is stopped"
+          description: "Check Docker container state and local service logs."
+
+      - alert: ComposeContainerUnhealthy
+        expr: stock_container_health{state="unhealthy"} == 1
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Compose service {{ $labels.service }} is unhealthy"
+          description: "Check the service health check and container logs."
+
+      - alert: HostCpuUsageHigh
+        expr: 1 - avg(rate(node_cpu_seconds_total{mode="idle"}[5m])) > 0.9
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Host CPU usage is above 90%"
+          description: "Review local pipeline or container workload before increasing concurrency."
+
+      - alert: HostMemoryUsageHigh
+        expr: 1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes > 0.9
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Host memory usage is above 90%"
+          description: "The local machine is close to memory pressure."
+
+      - alert: HostDiskSpaceLow
+        expr: node_filesystem_avail_bytes{mountpoint="/"} / node_filesystem_size_bytes{mountpoint="/"} < 0.1
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Host root filesystem has less than 10% free space"
+          description: "Check data-lake, checkpoint, and monitoring retention usage."
+
+  - name: kafka
+    rules:
+      - alert: KafkaBrokerUnavailable
+        expr: kafka_brokers < 1
+        for: 3m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Kafka exporter reports no brokers"
+          description: "Check Kafka broker health and the exporter connection."
+
+      - alert: KafkaConsumerLagHigh
+        expr: sum by (consumergroup) (kafka_consumergroup_lag) > 10000
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Kafka consumer group {{ $labels.consumergroup }} has high lag"
+          description: "Consumer lag has remained above 10,000 records for 5 minutes."
+
+      - alert: ClickHouseQueryFailures
+        expr: rate(ClickHouseProfileEvents_FailedSelectQuery[5m]) > 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "ClickHouse select queries are failing"
+          description: "Review ClickHouse logs and query resource limits."
+
+      - alert: PostgreSQLConnectionsHigh
+        expr: pg_stat_activity_count / pg_settings_max_connections > 0.8
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "PostgreSQL connections exceed 80% of the configured maximum"
+          description: "Check client connection reuse and available connection capacity."
+
+      - alert: AirflowSchedulerHeartbeatStale
+        expr: time() - airflow_scheduler_heartbeat > 120
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Airflow scheduler heartbeat is stale"
+          description: "Check scheduler health and the StatsD exporter."
+
+      - alert: AirflowDagImportErrors
+        expr: airflow_dag_processing_import_errors > 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Airflow reports DAG import errors"
+          description: "Inspect the DAG processor logs."
+
+      - alert: AirflowTaskFailures
+        expr: increase(airflow_task_instance_finishes_total{state="failed"}[15m]) > 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Airflow has a failed task instance"
+          description: "Inspect the historical_batch_pipeline task logs and retry state."
+
+  - name: pipelines
+    rules:
+      - alert: HistoricalPipelineStageFailed
+        expr: stock_pipeline_stage_last_run_success == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Historical pipeline stage {{ $labels.stage }} failed"
+          description: "Inspect the corresponding CLI or Airflow task logs."
+
+      - alert: HistoricalPipelineStageStale
+        expr: stock_pipeline_stage_last_success_timestamp_seconds > 0 and time() - stock_pipeline_stage_last_success_timestamp_seconds > 2592000
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: "Historical pipeline stage {{ $labels.stage }} has not succeeded in 30 days"
+          description: "Historical runs are manually triggered; confirm this freshness window is appropriate for the dataset."
+
+      - alert: HistoricalOhlcvQualityFailures
+        expr: sum(stock_pipeline_quality_issues{stage="silver",issue_type=~"invalid_ohlc|invalid_price|invalid_volume"}) > 100
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Silver rejected more than 100 invalid OHLCV rows"
+          description: "Review the Silver quality manifest before using this dataset."
+
+      - alert: SparkQueryFailures
+        expr: increase(stock_spark_query_failures_total[5m]) > 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "A Spark streaming query failed"
+          description: "Check the query's logs and persistent checkpoint before restarting."
+
+      - alert: IngestionErrors
+        expr: increase(stock_ingestion_errors_total[5m]) > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The market-data ingestion pipeline reported an error"
+          description: "Inspect ingestion and Kafka producer logs."
+
+      - alert: SparkProcessingBehindInput
+        expr: stock_spark_input_records_per_batch > 0 and stock_spark_processed_records_per_batch < stock_spark_input_records_per_batch * 0.5
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Spark query {{ $labels.query_name }} processes less than half of its input"
+          description: "Check invalid, duplicate, and late-row metrics before restarting the query."
+
+      - alert: SparkInputVolumeDropped
+        expr: sum by (query_name) (increase(stock_spark_input_records_total[15m])) < 0.5 * sum by (query_name) (increase(stock_spark_input_records_total[15m] offset 1d)) and sum by (query_name) (increase(stock_spark_input_records_total[15m] offset 1d)) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Spark input volume is less than half of the same interval yesterday"
+          description: "Check provider activity and the Kafka ingestion path; market closures can produce expected drops."

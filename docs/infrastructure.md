@@ -360,6 +360,116 @@ The PostgreSQL container is limited to 512 MiB. Together with the 1 GiB Kafka
 and 1.5 GiB ClickHouse limits, the stack has a 3 GiB combined container memory
 ceiling; actual usage is usually lower.
 
+## Local monitoring and observability
+
+Monitoring is an independent, opt-in Compose profile. It does not start or
+gate the data services, and a monitoring endpoint failure does not stop
+ingestion or processing. Its pinned images are:
+
+| Service | Image |
+|---|---|
+| Prometheus | `prom/prometheus:v3.5.0` |
+| Grafana | `grafana/grafana:12.4.0` |
+| Pushgateway | `prom/pushgateway:v1.11.2` |
+| Host exporter | `prom/node-exporter:v1.13.1` |
+| Container exporter | `ghcr.io/google/cadvisor:v0.61.1` |
+| Kafka exporter | `danielqsj/kafka-exporter:v1.9.0` |
+| PostgreSQL exporter | `prometheuscommunity/postgres-exporter:v0.21.1` |
+| Airflow StatsD exporter | `prom/statsd-exporter:v0.28.0` |
+| Docker socket proxy | `tecnativa/docker-socket-proxy:0.3.0` |
+| Docker health exporter base | `python:3.11.15-slim` |
+
+Set a unique `GRAFANA_ADMIN_PASSWORD` in `.env`, then start and inspect the
+monitoring services independently from the data stack:
+
+```bash
+make monitoring-up
+make monitoring-status
+```
+
+Prometheus is available at `http://localhost:9090`, Grafana at
+`http://localhost:3000`, and the Pushgateway at `http://localhost:9091`.
+Grafana is provisioned with Prometheus as its default data source and the
+dashboards under `infrastructure/monitoring/grafana/dashboards/`. Persistent
+volumes retain Prometheus history (15 days by default), Grafana state, and
+Pushgateway groups. Stop services without deleting data with
+`make monitoring-down`; ordinary `down` operations do not remove these volumes.
+
+Prometheus scrapes host CPU, memory, disk, and network metrics from node
+exporter; container resource and health metrics from cAdvisor and the Docker
+health exporter; Kafka broker/topic/consumer-group metrics; ClickHouse's
+native `/metrics` endpoint; PostgreSQL connection/resource metrics; Airflow
+StatsD metrics; and the ingestion and Spark Streaming HTTP endpoints. The
+Prometheus container resolves the host endpoints using
+`host.docker.internal`. Run the monitored data services separately with
+`make up`, and start the host ingestion or Spark process to populate their
+metrics. The pipeline overview represents the implemented Raw → Bronze →
+Silver → Core → Marts stages; Gold is deliberately not instrumented.
+
+Set `PROMETHEUS_PUSHGATEWAY_URL=http://localhost:9091` in `.env` for host-run
+historical commands. For Airflow containers, set
+`AIRFLOW_PROMETHEUS_PUSHGATEWAY_URL=http://pushgateway:9091`. Stage groups use
+only the fixed `stage` names and are updated in place on retries; run IDs,
+symbols, and file paths are not Prometheus labels. Pushgateway persistence
+retains the last stage state across gateway restarts. A Pushgateway error is
+logged but does not fail or retry a completed data operation. Metrics are
+non-blocking; inspect the corresponding pipeline logs if a metrics push fails.
+
+The Docker health exporter uses a Docker socket proxy with only container
+inspection endpoints enabled and POST operations disabled. cAdvisor requires
+read-only host filesystem, cgroup, and Docker runtime mounts to measure
+container resources. These exporters are available only in the local
+monitoring profile; do not copy this host access configuration into a
+production environment.
+
+## Monitoring dashboards, metrics, and alerts
+
+| Dashboard | Purpose |
+|---|---|
+| Infrastructure Health | Host CPU/memory/network, container resources/health, PostgreSQL connections |
+| Kafka | Brokers, topic offsets, consumer-group lag |
+| Spark Streaming | Per-query input/processed records, invalid/duplicate/late rows, duration, and status |
+| Historical Batch | Bronze/Silver stage status, duration, rows, and quality |
+| Airflow | Scheduler heartbeat, DAG import errors, executor queue/running tasks, task states |
+| ClickHouse | Query and insert rates, merge activity, disk use, failed selects |
+| Data Pipeline Overview | Stage status/freshness and record/quality counts for Raw → Bronze → Silver → Core → Marts |
+
+Long-running ingestion and Spark processes expose counters and latest-batch
+gauges on ports `9464` and `9465` (configurable with
+`PROMETHEUS_INGESTION_METRICS_PORT` and `PROMETHEUS_SPARK_METRICS_PORT`).
+Prometheus labels are restricted to bounded message types, query names,
+pipeline stages, and known quality-issue categories. Dataset versions remain
+in manifests and logs, rather than labels. The historical quality metrics
+include missing values, invalid dates/numbers/prices/volume/OHLC, missing
+symbols, row-width errors, and duplicates. Historical instrument keys are
+derived from source symbols/categories; there is no external instrument
+mapping step in the current pipeline, so unresolved-mapping metrics do not
+apply.
+
+Prometheus evaluates rules for target and container health, host resource
+pressure, Kafka broker availability and consumer lag, PostgreSQL connection
+pressure, ClickHouse failures, Airflow heartbeat/import/task failures,
+historical stage failures/staleness, Spark query failures/input-volume drops,
+and critical OHLCV quality failures. Warning/critical rules and thresholds
+are defined in `infrastructure/monitoring/prometheus/alerts.yml`; view current
+state under Prometheus **Alerts**. Historical freshness uses a 30-day window
+because the local DAG is manually triggered. No external notification
+receiver is configured.
+
+Airflow uses `LocalExecutor`, so tasks run in the scheduler container rather
+than separate worker containers. Airflow's scheduler and DAG processor
+heartbeat/import metrics and Docker health checks are used to observe these
+components. `make airflow-up` also starts the small StatsD exporter; stopping
+Airflow preserves its metadata and the monitoring stack.
+
+For troubleshooting, use `make monitoring-status`, inspect Prometheus
+**Status → Targets**, then check exporter/data-service logs with
+`make logs-kafka`, `make logs-clickhouse`, or
+`docker compose --env-file .env -f infrastructure/docker-compose.yml logs
+<service>`. A failed target is expected when its optional host process or
+data service is stopped. Restarting Prometheus or Pushgateway does not remove
+the persistent metrics volumes.
+
 ## Kafka memory
 
 The Kafka container is limited to 1 GiB, with its JVM heap fixed at 512 MiB

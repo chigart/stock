@@ -1,0 +1,16 @@
+{
+  "uid": "stock-spark-batch",
+  "title": "Historical Batch",
+  "tags": ["stock", "spark", "batch"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "30s",
+  "time": {"from": "now-30d", "to": "now"},
+  "panels": [
+    {"id": 1, "title": "Stage success (1 = success)", "type": "state-timeline", "gridPos": {"x": 0, "y": 0, "w": 12, "h": 8}, "datasource": {"type": "prometheus", "uid": "prometheus"}, "targets": [{"expr": "stock_pipeline_stage_last_run_success{stage=~\"historical_ingest|bronze|silver\"}", "legendFormat": "{{stage}}"}]},
+    {"id": 2, "title": "Stage duration (seconds)", "type": "timeseries", "gridPos": {"x": 12, "y": 0, "w": 12, "h": 8}, "datasource": {"type": "prometheus", "uid": "prometheus"}, "targets": [{"expr": "stock_pipeline_stage_last_run_duration_seconds{stage=~\"historical_ingest|bronze|silver\"}", "legendFormat": "{{stage}}"}]},
+    {"id": 3, "title": "Rows processed and written", "type": "timeseries", "gridPos": {"x": 0, "y": 8, "w": 12, "h": 8}, "datasource": {"type": "prometheus", "uid": "prometheus"}, "targets": [{"expr": "stock_pipeline_stage_rows_processed{stage=~\"historical_ingest|bronze|silver\"}", "legendFormat": "{{stage}} processed"}, {"expr": "stock_pipeline_stage_rows_written{stage=~\"historical_ingest|bronze|silver\"}", "legendFormat": "{{stage}} written"}]},
+    {"id": 4, "title": "Invalid and duplicate rows", "type": "timeseries", "gridPos": {"x": 12, "y": 8, "w": 12, "h": 8}, "datasource": {"type": "prometheus", "uid": "prometheus"}, "targets": [{"expr": "stock_pipeline_stage_invalid_rows{stage=~\"historical_ingest|bronze|silver\"}", "legendFormat": "{{stage}} invalid"}, {"expr": "stock_pipeline_stage_duplicate_rows{stage=~\"historical_ingest|bronze|silver\"}", "legendFormat": "{{stage}} duplicates"}]}
+  ]
+}

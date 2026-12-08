@@ -53,6 +53,35 @@ The services are Kafka, ClickHouse, and PostgreSQL. Host connections use
 and [infrastructure guide](docs/infrastructure.md) for service roles and
 endpoints.
 
+## Local browser UIs
+
+The following local interfaces are available when their services or processes
+are running:
+
+| Interface | URL | Availability |
+|---|---|---|
+| Airflow | [http://localhost:8080](http://localhost:8080) | After `make airflow-up`; use the Airflow credentials in `.env`. |
+| Spark application UI | [http://localhost:4040](http://localhost:4040) | While a local Spark batch or streaming application is running. Spark may select another port if 4040 is occupied; the batch log reports its actual UI URL. |
+| Spark Standalone master | [http://localhost:8081](http://localhost:8081) | After `make spark-standalone-start` or `make airflow-up`. |
+| Spark Standalone worker | [http://localhost:8082](http://localhost:8082) | While the local Spark Standalone worker is running. |
+| Prometheus | [http://localhost:9090](http://localhost:9090) | After `make monitoring-up`; query metrics and inspect targets and alerts. |
+| Grafana | [http://localhost:3000](http://localhost:3000) | After `make monitoring-up`; sign in with `GRAFANA_ADMIN_USER` and `GRAFANA_ADMIN_PASSWORD` from `.env`. |
+| Pushgateway | [http://localhost:9091](http://localhost:9091) | After `make monitoring-up`; displays metrics pushed by completed batch stages. |
+| ClickHouse Play | [http://localhost:8123/play](http://localhost:8123/play) | With ClickHouse running; use `CLICKHOUSE_USER` and `CLICKHOUSE_PASSWORD` from `.env`. |
+| ClickHouse SQL Console | [http://localhost:8123/ui](http://localhost:8123/ui) | With ClickHouse running. |
+| ClickHouse Dashboards | [http://localhost:8123/dashboard](http://localhost:8123/dashboard) | With ClickHouse running. |
+| ClickStack | [http://localhost:8123/clickstack](http://localhost:8123/clickstack) | With ClickHouse running. |
+
+ClickHouse's host port is configurable with `CLICKHOUSE_HTTP_PORT`; monitoring
+ports are configurable in `.env`. Kafka and PostgreSQL do not have browser UIs
+configured in this local stack. Their health and metrics are available through
+Grafana when monitoring is running.
+
+Host-run ingestion and Spark Streaming also expose plain-text metrics at
+`http://localhost:9464/metrics` and `http://localhost:9465/metrics`
+respectively, while those processes are running. These are scrape endpoints,
+not browser dashboards.
+
 ## Logs
 
 Show logs for all services or one service:
@@ -234,15 +263,8 @@ not remove the underlying replayed rows.
 
 ### Querying ClickHouse
 
-With the services running (`make up`), open the ClickHouse HTTP landing page at
-[http://localhost:8123/](http://localhost:8123/) to find its built-in UIs:
-
-- [Play](http://localhost:8123/play) — lightweight web SQL interface.
-- [SQL Console](http://localhost:8123/ui) — interface for running queries and
-  exploring data (experimental).
-- [Dashboards](http://localhost:8123/dashboard) — built-in dashboards.
-- [ClickStack](http://localhost:8123/clickstack) — observability UI for logs,
-  traces, and metrics.
+With the services running (`make up`), use the ClickHouse browser interfaces
+listed in [Local browser UIs](#local-browser-uis).
 
 The SQL interfaces use ClickHouse credentials from your local `.env`
 (`CLICKHOUSE_USER` and `CLICKHOUSE_PASSWORD`). If you changed

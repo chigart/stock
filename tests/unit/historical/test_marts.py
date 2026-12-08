@@ -1,7 +1,11 @@
 from collections.abc import Mapping, Sequence
 
 from stock_market_platform.clickhouse.schema import QueryResult
-from stock_market_platform.historical.marts import MART_TABLES, refresh_marts
+from stock_market_platform.historical.marts import (
+    MART_TABLES,
+    mart_row_count_metrics,
+    refresh_marts,
+)
 
 
 class _QueryResult:
@@ -23,6 +27,8 @@ class _FakeMartsClient:
         parameters: Mapping[str, object] | None = None,
     ) -> QueryResult:
         assert parameters is None
+        if query.startswith("SELECT count()"):
+            return _QueryResult([(12,)])
         assert "FROM core_fact_daily_bars_yearly FINAL" in query
         return _QueryResult([(2020,)])
 
@@ -44,3 +50,13 @@ def test_refresh_marts_writes_clickhouse_products_from_core() -> None:
         "trade_date < toDate('2021-01-01')" in command
         for command in client.commands[:2]
     )
+
+
+def test_mart_row_count_metrics_aggregate_actual_rows() -> None:
+    metrics = mart_row_count_metrics(_FakeMartsClient())
+
+    assert metrics == {
+        "files_processed": 3.0,
+        "rows_processed": 36.0,
+        "rows_written": 36.0,
+    }

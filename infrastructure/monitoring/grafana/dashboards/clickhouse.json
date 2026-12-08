@@ -1,0 +1,17 @@
+{
+  "uid": "stock-clickhouse",
+  "title": "ClickHouse",
+  "tags": ["stock", "clickhouse"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "30s",
+  "time": {"from": "now-6h", "to": "now"},
+  "panels": [
+    {"id": 1, "title": "Query rate", "type": "timeseries", "gridPos": {"x": 0, "y": 0, "w": 12, "h": 8}, "datasource": {"type": "prometheus", "uid": "prometheus"}, "targets": [{"expr": "rate(ClickHouseProfileEvents_Query[5m])", "legendFormat": "queries/s"}]},
+    {"id": 2, "title": "Inserted rows rate", "type": "timeseries", "gridPos": {"x": 12, "y": 0, "w": 12, "h": 8}, "datasource": {"type": "prometheus", "uid": "prometheus"}, "targets": [{"expr": "rate(ClickHouseProfileEvents_InsertedRows[5m])", "legendFormat": "rows/s"}]},
+    {"id": 3, "title": "Merge activity", "type": "timeseries", "gridPos": {"x": 0, "y": 8, "w": 12, "h": 8}, "datasource": {"type": "prometheus", "uid": "prometheus"}, "targets": [{"expr": "rate(ClickHouseProfileEvents_MergedRows[5m])", "legendFormat": "merged rows/s"}]},
+    {"id": 4, "title": "Disk used (bytes)", "type": "timeseries", "gridPos": {"x": 12, "y": 8, "w": 12, "h": 8}, "datasource": {"type": "prometheus", "uid": "prometheus"}, "targets": [{"expr": "ClickHouseAsyncMetrics_DiskUsed_default", "legendFormat": "used"}]},
+    {"id": 5, "title": "Failed select-query rate", "type": "timeseries", "gridPos": {"x": 0, "y": 16, "w": 12, "h": 8}, "datasource": {"type": "prometheus", "uid": "prometheus"}, "targets": [{"expr": "rate(ClickHouseProfileEvents_FailedSelectQuery[5m])", "legendFormat": "failures/s"}]}
+  ]
+}

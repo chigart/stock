@@ -1,0 +1,19 @@
+{
+  "uid": "stock-infrastructure",
+  "title": "Infrastructure Health",
+  "tags": ["stock", "infrastructure"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "30s",
+  "time": {"from": "now-6h", "to": "now"},
+  "panels": [
+    {"id": 1, "title": "Host CPU usage (%)", "type": "timeseries", "gridPos": {"x": 0, "y": 0, "w": 12, "h": 8}, "datasource": {"type": "prometheus", "uid": "prometheus"}, "targets": [{"expr": "(1 - avg(rate(node_cpu_seconds_total{mode=\"idle\"}[5m]))) * 100", "legendFormat": "CPU"}]},
+    {"id": 2, "title": "Host memory usage (%)", "type": "timeseries", "gridPos": {"x": 12, "y": 0, "w": 12, "h": 8}, "datasource": {"type": "prometheus", "uid": "prometheus"}, "targets": [{"expr": "(1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes) * 100", "legendFormat": "Memory"}]},
+    {"id": 3, "title": "Container CPU cores", "type": "timeseries", "gridPos": {"x": 0, "y": 8, "w": 12, "h": 8}, "datasource": {"type": "prometheus", "uid": "prometheus"}, "targets": [{"expr": "sum by (name) (rate(container_cpu_usage_seconds_total{image!=\"\"}[5m]))", "legendFormat": "{{name}}"}]},
+    {"id": 4, "title": "Container memory (bytes)", "type": "timeseries", "gridPos": {"x": 12, "y": 8, "w": 12, "h": 8}, "datasource": {"type": "prometheus", "uid": "prometheus"}, "targets": [{"expr": "container_memory_working_set_bytes{image!=\"\"}", "legendFormat": "{{name}}"}]},
+    {"id": 5, "title": "PostgreSQL connections", "type": "timeseries", "gridPos": {"x": 0, "y": 16, "w": 12, "h": 8}, "datasource": {"type": "prometheus", "uid": "prometheus"}, "targets": [{"expr": "pg_stat_activity_count", "legendFormat": "connections"}, {"expr": "pg_settings_max_connections", "legendFormat": "maximum"}]},
+    {"id": 6, "title": "Host network throughput (bytes/s)", "type": "timeseries", "gridPos": {"x": 12, "y": 16, "w": 12, "h": 8}, "datasource": {"type": "prometheus", "uid": "prometheus"}, "targets": [{"expr": "rate(node_network_receive_bytes_total{device!=\"lo\"}[5m])", "legendFormat": "{{device}} receive"}, {"expr": "rate(node_network_transmit_bytes_total{device!=\"lo\"}[5m])", "legendFormat": "{{device}} transmit"}]},
+    {"id": 7, "title": "Compose service health (1 = healthy/running)", "type": "state-timeline", "gridPos": {"x": 0, "y": 24, "w": 24, "h": 8}, "datasource": {"type": "prometheus", "uid": "prometheus"}, "targets": [{"expr": "stock_container_running", "legendFormat": "{{service}} running"}, {"expr": "stock_container_health{state=\"unhealthy\"}", "legendFormat": "{{service}} unhealthy"}]}
+  ]
+}

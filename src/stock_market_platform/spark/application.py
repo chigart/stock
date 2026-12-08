@@ -20,6 +20,7 @@ from stock_market_platform.config import (
     load_spark_settings,
 )
 from stock_market_platform.kafka.admin import get_broker_metadata
+from stock_market_platform.observability import start_metrics_server_from_env
 from stock_market_platform.spark.aggregation import write_trade_aggregation_stream
 from stock_market_platform.spark.clickhouse_sink import (
     ClickHouseDataset,
@@ -350,6 +351,7 @@ class SparkStreamingApplication:
             },
         )
         try:
+            start_metrics_server_from_env("PROMETHEUS_SPARK_METRICS_PORT")
             self._install_signal_handlers()
             self._start_queries()
             self._report_health("startup")

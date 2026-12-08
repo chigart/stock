@@ -4,6 +4,8 @@ import logging
 from collections.abc import Mapping
 from typing import Protocol
 
+from clickhouse_connect.driver.exceptions import ClickHouseError
+
 from stock_market_platform.clickhouse.schema import QueryResult
 
 logger = logging.getLogger(__name__)
@@ -121,3 +123,30 @@ def refresh_marts(client: MartsWarehouseClient) -> tuple[str, ...]:
     _insert_marts(client)
     logger.info("Historical ClickHouse marts refreshed", extra={"tables": MART_TABLES})
     return MART_TABLES
+
+
+def mart_row_count_metrics(
+    client: MartsWarehouseClient,
+    tables: tuple[str, ...] = MART_TABLES,
+) -> Mapping[str, float]:
+    """Return bounded aggregate row counts without affecting a completed refresh."""
+    counts: list[int] = []
+    try:
+        for table in tables:
+            result = client.query(f"SELECT count() FROM {table}")
+            if len(result.result_set) != 1 or len(result.result_set[0]) != 1:
+                raise RuntimeError(f"ClickHouse returned an invalid row count for {table}")
+            count = result.result_set[0][0]
+            if type(count) is not int or count < 0:
+                raise RuntimeError(f"ClickHouse returned an invalid row count for {table}")
+            counts.append(count)
+    except (ClickHouseError, OSError, RuntimeError, TimeoutError, ValueError):
+        logger.exception("Could not collect ClickHouse mart row-count metrics")
+        return {"files_processed": float(len(tables))}
+
+    total_rows = float(sum(counts))
+    return {
+        "files_processed": float(len(tables)),
+        "rows_processed": total_rows,
+        "rows_written": total_rows,
+    }
