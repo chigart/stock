@@ -13,6 +13,7 @@ def test_spark_settings_defaults_and_environment_values() -> None:
     assert defaults.checkpoint_dir.as_posix() == "data/checkpoints"
     assert defaults.driver_memory == "4g"
     assert defaults.shuffle_partitions == 4
+    assert defaults.ui_port == 4040
     assert defaults.watermark_delay == "2 minutes"
     assert defaults.trigger_interval == "10 seconds"
 
@@ -24,6 +25,7 @@ def test_spark_settings_defaults_and_environment_values() -> None:
             "SPARK_CHECKPOINT_DIR": "/tmp/spark-checkpoints",
             "SPARK_DRIVER_MEMORY": "2g",
             "SPARK_SHUFFLE_PARTITIONS": "2",
+            "SPARK_UI_PORT": "4041",
             "SPARK_LOG_LEVEL": "INFO",
             "SPARK_KAFKA_STARTING_OFFSETS": '{"market.trades":{"0":12,"1":-2}}',
             "STREAMING_WATERMARK_DELAY": "5 minutes",
@@ -37,6 +39,7 @@ def test_spark_settings_defaults_and_environment_values() -> None:
     assert settings.checkpoint_dir.as_posix() == "/tmp/spark-checkpoints"
     assert settings.driver_memory == "2g"
     assert settings.shuffle_partitions == 2
+    assert settings.ui_port == 4041
     assert settings.log_level == "INFO"
     assert settings.kafka_starting_offsets == '{"market.trades":{"0":12,"1":-2}}'
     assert settings.watermark_delay == "5 minutes"
@@ -53,6 +56,8 @@ def test_spark_settings_defaults_and_environment_values() -> None:
         ("checkpoint_dir", ""),
         ("driver_memory", "4gb"),
         ("shuffle_partitions", 0),
+        ("ui_port", 0),
+        ("ui_port", 65536),
         ("log_level", "VERBOSE"),
         ("watermark_delay", "0 seconds"),
         ("trigger_interval", "10"),

@@ -27,15 +27,15 @@ ports allow local host tools and tests to connect:
 | Kafka | `KAFKA_HOST_PORT` (default `9092`) | `9094` | External Kafka listener |
 | ClickHouse | `CLICKHOUSE_HTTP_PORT` (`8123`), `CLICKHOUSE_NATIVE_PORT` (`9000`) | `8123`, `9000` | HTTP and native clients |
 | PostgreSQL | `POSTGRES_PORT` (`5432`) | `5432` | PostgreSQL client connections |
-| Airflow API server | `AIRFLOW_API_PORT` (`8080`) | `8080` | Local Airflow UI and API (optional profile) |
+| Airflow API server | `AIRFLOW_API_PORT` (`8080`) | `8080` | Local Airflow UI and API |
 
 Within Compose, use `kafka:9092` for Kafka's internal listener,
 `clickhouse:8123` or `clickhouse:9000` for ClickHouse, and `postgres:5432` for
 PostgreSQL. ClickHouse and PostgreSQL host ports bind to `127.0.0.1`; Kafka's
 published listener binds to the host port configured above.
 
-The `kafka_data`, `clickhouse_data`, `postgres_data`, and optional
-`airflow_logs` named volumes hold service data under the Compose project.
+The `kafka_data`, `clickhouse_data`, `postgres_data`, and `airflow_logs` named
+volumes hold service data under the Compose project.
 Normal shutdown preserves these volumes. The reset operation removes
 infrastructure volumes and is destructive.
 
@@ -64,7 +64,7 @@ never commit it or put real credentials in documentation.
 | `AIRFLOW_FERNET_KEY`, `AIRFLOW_API_JWT_SECRET` | Airflow metadata encryption and API authentication secret |
 | `AIRFLOW_ADMIN_USER`, `AIRFLOW_ADMIN_PASSWORD`, `AIRFLOW_ADMIN_EMAIL` | Local Airflow administrator |
 | `AIRFLOW_API_PORT`, `AIRFLOW_SPARK_SUBNET`, `AIRFLOW_SPARK_DRIVER_IP` | Local Airflow API/UI port and Spark driver networking |
-| `SPARK_MASTER`, `SPARK_APP_NAME`, `SPARK_CHECKPOINT_DIR` | Local Spark execution, application name, and default checkpoint directory |
+| `SPARK_MASTER`, `SPARK_APP_NAME`, `SPARK_CHECKPOINT_DIR`, `SPARK_UI_PORT` | Local Spark execution, application name, checkpoint directory, and fixed Spark UI port (`4040`) |
 | `SPARK_DRIVER_MEMORY`, `SPARK_SHUFFLE_PARTITIONS`, `SPARK_LOG_LEVEL` | Spark driver heap, SQL parallelism, and logging |
 | `STREAMING_WATERMARK_DELAY`, `STREAMING_TRIGGER_INTERVAL` | Structured Streaming event-time and trigger defaults |
 
@@ -75,11 +75,13 @@ environment variables; see [Integration tests](#integration-tests).
 
 ## Starting and checking the integrated stack
 
-Start all services and inspect their health:
+The standard local startup includes Airflow and its host Spark Standalone
+worker. After configuring `.env` and running `make spark-setup`, start and
+inspect the full stack with:
 
 ```bash
-docker compose --env-file .env -f infrastructure/docker-compose.yml up -d
-docker compose --env-file .env -f infrastructure/docker-compose.yml ps
+make up
+make status
 ```
 
 Host connections use `localhost`; services in the Compose network use service
@@ -145,6 +147,7 @@ checks succeed:
 - ClickHouse authenticates as the application user and executes `SELECT 1`.
 - PostgreSQL verifies database readiness and executes `SELECT 1` as the
   application role.
+- Airflow checks the API server, scheduler, DAG processor, and triggerer.
 
 Kafka has a 1 GiB memory limit and a fixed 512 MiB JVM heap. ClickHouse has a
 1.5 GiB container limit, a 1.2 GB global server allocation limit, and an
@@ -154,14 +157,16 @@ combined configured container ceiling is 3 GiB.
 ## Integration tests
 
 Install the Python application and development dependencies in a virtual
-environment, copy `.env.example` to `.env`, configure the local service
-credentials, and start the infrastructure:
+environment, copy `.env.example` to `.env`, configure the local service and
+Airflow credentials, and follow the Airflow setup above to install Spark and
+start the default stack:
 
 ```bash
 python3 -m venv .venv
 . .venv/bin/activate
 python -m pip install -e ".[dev]"
 cp .env.example .env
+make spark-setup
 make up
 pytest tests/infrastructure -v
 pytest tests/integration -v
@@ -182,12 +187,26 @@ behavior.
 
 ## Local Spark setup
 
-Spark streaming runs as a local host process; it is not part of Docker Compose. Install
-the optional dependency with `python -m pip install -e ".[spark]"` and use
-Java 17, 21, or 25. The default `SPARK_MASTER=local[2]` limits local worker
-threads, the 4 GiB driver heap is appropriate for the 16 GiB development
-machine, and four shuffle partitions avoid Spark's much larger default for
-small local workloads. Adjust these settings in `.env` if required.
+The standalone Spark streaming CLI runs as a local host process; the
+`market_streaming_pipeline` DAG runs Spark in local mode inside the Airflow
+scheduler container so its Kafka and ClickHouse clients use the Compose
+network. The host Spark Standalone worker is used by the historical batch DAG.
+Install the optional Spark dependency with
+`python -m pip install -e ".[spark]"` and use Java 17, 21, or 25. The default
+`SPARK_MASTER=local[2]` limits local worker threads, the 4 GiB driver heap is
+appropriate for the 16 GiB development machine, and four shuffle partitions
+avoid Spark's much larger default for small local workloads. Adjust these
+settings in `.env` if required.
+
+The Spark application UI uses `SPARK_UI_PORT` (default `4040`) and is published
+from the Airflow scheduler at `http://localhost:4040` while a Spark task runs.
+Spark does not fall back to another port: if the port is occupied, the
+application fails to start. This is enforced with Spark's
+`spark.port.maxRetries=0`; other Spark services that cannot bind their
+configured ports also fail immediately rather than retrying. Find a process
+holding the UI port with `ss -ltnp 'sport = :4040'`. Stop that process first,
+or change `SPARK_UI_PORT` in `.env` and restart the stack. The Spark log reports
+the bound UI URL; it is available only while the Spark application is running.
 
 `SPARK_CHECKPOINT_DIR` defaults to `./data/checkpoints`. Each streaming query
 uses a separate subdirectory below `kafka/`; keep these checkpoints for normal
@@ -200,33 +219,46 @@ connectivity check. The Kafka connector is resolved as the Spark 4.3.0 / Scala
 2.13 Maven package when a Spark session is created, so the first start requires
 access to Maven Central.
 
-## Local Airflow and Spark Batch
+## Local Airflow and Spark Workflows
 
-Airflow is an opt-in Compose profile and is not included in the application
-runtime. Its pinned Airflow 3 image contains the Spark provider, FAB auth
-manager, PySpark, ClickHouse client, and Parquet dependencies. Airflow uses
-`LocalExecutor`, a dedicated PostgreSQL metadata database, and separate API
-server, scheduler, DAG processor, and triggerer services. The Airflow role is
-separate from the application role and is not a superuser. Secrets are read
-from `.env`; the metadata connection is assembled from the database
-credentials at container startup.
+Airflow is included in the default local Compose stack, but not in the host
+application runtime. Its pinned Airflow 3 image contains the Spark provider,
+FAB auth manager, PySpark, ClickHouse client, Parquet, Kafka, and Alpaca
+dependencies. Airflow uses `LocalExecutor`, a dedicated PostgreSQL metadata
+database, and separate API server, scheduler, DAG processor, and triggerer
+services. The Airflow role is separate from the application role and is not a
+superuser. Secrets are read from `.env`; the metadata connection is assembled
+from the database credentials at container startup.
 
-Before first use, configure the Airflow values in `.env` and install the Spark
-extra in the host `.venv-spark` with Python 3.11. `make airflow-up` reapplies the idempotent
-PostgreSQL initialization script after the database is healthy, ensuring the
-Airflow role and database are created even when an existing named volume was
-initialized before Airflow was added:
+Before the first startup, create `.env` from `.env.example`, replace every
+credential placeholder with a unique local secret, and install the host Spark
+environment with Python 3.11:
 
 ```bash
-make airflow-up
+cp .env.example .env
+make spark-setup
 ```
 
-`make airflow-up` starts the base services, then a host Spark Standalone
-master/worker, and finally Airflow. It maps Airflow containers to the current
-host UID so they can write to the mounted data lake without broadening
-directory permissions. The host worker is limited by default to two cores and
-2 GiB; its Python 3.11 environment and project source must match the Airflow
-driver and host checkout. Airflow connects to the host master through
+Generate an Airflow Fernet key and API JWT secret, and put the results in
+`AIRFLOW_FERNET_KEY` and `AIRFLOW_API_JWT_SECRET` in `.env`:
+
+```bash
+.venv-spark/bin/python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())'
+python -c 'import secrets; print(secrets.token_urlsafe(48))'
+```
+
+Set distinct non-placeholder values for the Airflow database and administrator
+credentials as well. The startup check rejects missing secrets and invalid
+Fernet keys before starting containers.
+
+`make up` starts the base services, reapplies the idempotent PostgreSQL
+initialization script to ensure the Airflow role/database exist, starts the
+host Spark Standalone master/worker, then starts Airflow and waits for health.
+`make airflow-up` is an alias. Airflow containers use the current host UID so
+they can write to the mounted data lake without broadening directory
+permissions. The host worker is limited by default to two cores and 2 GiB; its
+Python 3.11 environment and project source must match the Airflow driver and
+host checkout. Airflow connects to the host master through
 `host.docker.internal:7077`. The scheduler has a fixed address on the
 `AIRFLOW_SPARK_SUBNET` bridge network so the host worker can reach the Spark
 driver. Choose a subnet that does not overlap another local Docker network.
@@ -244,12 +276,24 @@ output. The Silver task records invalid and duplicate counts in its report and
 continues with valid rows, so deterministic data-quality findings do not
 trigger futile task retries. Task retries use the pipeline's replay-safe lake
 manifests and ClickHouse checkpoints. For an intentional full run, set the DAG
-`sample_fraction` parameter to `1.0`.
+`sample_fraction` parameter to `1.0`. Individual historical CLI stages remain
+available for debugging; the complete workflow is run through Airflow.
 
-The long-running Airflow services have a combined 3.5 GiB container memory
+The manually triggered `market_streaming_pipeline` DAG initializes Kafka
+topics, then runs the existing Alpaca ingestion and Spark streaming components
+in parallel. Both tasks are intentionally long-running and the DAG stays
+active while they run. Cancel the DAG run in Airflow to send shutdown signals
+and stop both tasks. The Spark task runs in local mode inside the scheduler
+container to use Kafka and ClickHouse on the Compose network; it reuses the
+configured checkpoint directory. Configure Alpaca credentials and feed
+settings in `.env` before triggering the DAG. Individual `ingest alpaca` and
+`stream start` CLI commands remain available for debugging.
+
+The long-running Airflow services have a combined 5.1 GiB container memory
 limit; the one-shot initialization service is separately limited to 768 MiB.
-The host Spark worker is separately configured for 2 GiB. Keep Airflow stopped
-when not needed on a 16 GiB development machine:
+The host Spark worker is separately configured for 2 GiB. On a 16 GiB
+development machine, stop Airflow and host Spark while keeping Kafka,
+ClickHouse, and PostgreSQL running with:
 
 ```bash
 make airflow-down
@@ -257,8 +301,10 @@ make spark-standalone-status
 ```
 
 `airflow-down` stops Airflow and host Spark but preserves the data lake,
-metadata database, and base services. The Airflow API server, which also hosts
-the UI, is bound to `127.0.0.1`; use the administrator credentials in `.env`.
+metadata database, and base services. `make down` stops the full stack and
+host Spark while preserving named data volumes. The Airflow API server, which
+also hosts the UI, is bound to `127.0.0.1`; use the administrator credentials
+in `.env`.
 
 ## ClickHouse
 
@@ -401,10 +447,11 @@ health exporter; Kafka broker/topic/consumer-group metrics; ClickHouse's
 native `/metrics` endpoint; PostgreSQL connection/resource metrics; Airflow
 StatsD metrics; and the ingestion and Spark Streaming HTTP endpoints. The
 Prometheus container resolves the host endpoints using
-`host.docker.internal`. Run the monitored data services separately with
-`make up`, and start the host ingestion or Spark process to populate their
-metrics. The pipeline overview represents the implemented Raw → Bronze →
-Silver → Core → Marts stages; Gold is deliberately not instrumented.
+`host.docker.internal`. Airflow DAG tasks publish Airflow StatsD metrics;
+the host ingestion and Spark HTTP endpoints are populated by standalone
+component runs. The pipeline overview represents the implemented
+Raw → Bronze → Silver → Core → Marts stages; Gold is deliberately not
+instrumented.
 
 Set `PROMETHEUS_PUSHGATEWAY_URL=http://localhost:9091` in `.env` for host-run
 historical commands. For Airflow containers, set
@@ -459,7 +506,7 @@ receiver is configured.
 Airflow uses `LocalExecutor`, so tasks run in the scheduler container rather
 than separate worker containers. Airflow's scheduler and DAG processor
 heartbeat/import metrics and Docker health checks are used to observe these
-components. `make airflow-up` also starts the small StatsD exporter; stopping
+components. The default stack includes the small StatsD exporter; stopping
 Airflow preserves its metadata and the monitoring stack.
 
 For troubleshooting, use `make monitoring-status`, inspect Prometheus

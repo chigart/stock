@@ -5,7 +5,7 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib.sh"
 
 usage() {
-    printf 'Usage: %s [--follow|-f] [kafka|clickhouse|postgres]\n' "${0##*/}"
+    printf 'Usage: %s [--follow|-f] [kafka|clickhouse|postgres|airflow]\n' "${0##*/}"
 }
 
 follow=false
@@ -20,7 +20,7 @@ while (($# > 0)); do
             usage
             exit 0
             ;;
-        kafka|clickhouse|postgres)
+        kafka|clickhouse|postgres|airflow)
             if [[ -n "$service" ]]; then
                 usage >&2
                 exit 2
@@ -41,7 +41,12 @@ if [[ "$follow" == true ]]; then
     arguments+=(--follow)
 fi
 if [[ -n "$service" ]]; then
-    arguments+=("$service")
+    if [[ "$service" == airflow ]]; then
+        arguments+=(airflow-api-server airflow-scheduler airflow-dag-processor \
+            airflow-triggerer airflow-statsd-exporter)
+    else
+        arguments+=("$service")
+    fi
 fi
 
 compose "${arguments[@]}"

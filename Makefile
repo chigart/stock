@@ -2,7 +2,7 @@
 
 KAFKA_COMPOSE := PROJECT_ROOT_HOST=$(CURDIR) AIRFLOW_UID=$(shell id -u) docker compose --env-file .env -f infrastructure/docker-compose.yml
 
-.PHONY: help up down status logs logs-kafka logs-clickhouse logs-postgres reset validate \
+.PHONY: help up down status logs logs-kafka logs-clickhouse logs-postgres logs-airflow reset validate \
 	kafka-topics-init kafka-topics-list kafka-topics-describe kafka-produce \
 	kafka-consume ingest-alpaca ingest-alpaca-test ingest-alpaca-dry-run \
 	clickhouse-init stream-start stream-status stream-stop test-unit test-integration \
@@ -14,7 +14,7 @@ KAFKA_COMPOSE := PROJECT_ROOT_HOST=$(CURDIR) AIRFLOW_UID=$(shell id -u) docker c
 help: ## Show available targets
 	@awk 'BEGIN {FS = ":.*##"} /^[a-zA-Z0-9_-]+:.*##/ {printf "  %-20s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
-up: ## Start infrastructure and wait for healthy services
+up: ## Start the default local stack, including Airflow and host Spark
 	@./scripts/start.sh
 
 down: ## Stop infrastructure without deleting data
@@ -34,6 +34,9 @@ logs-clickhouse: ## Show ClickHouse logs
 
 logs-postgres: ## Show PostgreSQL logs
 	@./scripts/logs.sh postgres
+
+logs-airflow: ## Show Airflow logs
+	@./scripts/logs.sh airflow
 
 reset: ## Destructively remove infrastructure data after confirmation
 	@./scripts/reset.sh
@@ -58,16 +61,10 @@ spark-standalone-status: ## Check the local host Spark Standalone master and wor
 spark-standalone-stop: ## Stop the local host Spark Standalone master and worker
 	@./scripts/spark-standalone.sh stop
 
-airflow-up: ## Start Airflow and its host Spark Standalone integration
-	@./scripts/check-airflow-config.sh
-	@$(MAKE) up
-	@$(KAFKA_COMPOSE) exec -T postgres /docker-entrypoint-initdb.d/01-create-app-user.sh
-	@./scripts/spark-standalone.sh start
-	@$(KAFKA_COMPOSE) --profile airflow up -d airflow-init airflow-api-server airflow-scheduler airflow-dag-processor airflow-triggerer airflow-statsd-exporter
-	@$(KAFKA_COMPOSE) --profile airflow ps airflow-api-server airflow-scheduler airflow-dag-processor airflow-triggerer
+airflow-up: up ## Alias for starting the default Airflow-enabled local stack
 
 airflow-down: ## Stop Airflow and the host Spark Standalone services
-	@$(KAFKA_COMPOSE) --profile airflow stop airflow-api-server airflow-scheduler airflow-dag-processor airflow-triggerer airflow-init airflow-statsd-exporter
+	@$(KAFKA_COMPOSE) stop airflow-api-server airflow-scheduler airflow-dag-processor airflow-triggerer airflow-init airflow-statsd-exporter
 	@./scripts/spark-standalone.sh stop
 
 monitoring-up: ## Start the optional local monitoring stack

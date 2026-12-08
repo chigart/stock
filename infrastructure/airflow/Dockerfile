@@ -20,4 +20,8 @@ RUN pip install --no-cache-dir \
     "apache-airflow==3.4.0" \
     "clickhouse-connect==1.13.0" \
     "pyarrow==26.0.1" \
-    "pyspark==4.3.0"
+    "pyspark==4.3.0" \
+    "confluent-kafka==2.16.2" \
+    "alpaca-py==0.45.0" \
+    "pydantic==2.14.4" \
+    "prometheus-client==0.24.1"

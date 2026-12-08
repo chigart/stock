@@ -107,8 +107,6 @@ services:
       start_period: 30s
 
   airflow-init:
-    profiles:
-      - airflow
     user: "${AIRFLOW_UID:-50000}:0"
     build:
       context: ./airflow
@@ -136,11 +134,23 @@ services:
       CLICKHOUSE_DATABASE: ${CLICKHOUSE_DATABASE:?CLICKHOUSE_DATABASE is required}
       CLICKHOUSE_APP_USER: ${CLICKHOUSE_APP_USER:?CLICKHOUSE_APP_USER is required}
       CLICKHOUSE_APP_PASSWORD: ${CLICKHOUSE_APP_PASSWORD:?CLICKHOUSE_APP_PASSWORD is required}
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      KAFKA_CLIENT_ID: stock-market-platform-airflow
+      ALPACA_API_KEY: ${ALPACA_API_KEY:-}
+      ALPACA_SECRET_KEY: ${ALPACA_SECRET_KEY:-}
+      ALPACA_FEED: ${ALPACA_FEED:-iex}
+      ALPACA_SYMBOLS: ${ALPACA_SYMBOLS:-AAPL,MSFT,NVDA}
+      ALPACA_CHANNELS: ${ALPACA_CHANNELS:-trades,quotes,bars}
+      ALPACA_STREAM_MODE: ${ALPACA_STREAM_MODE:-live}
+      ALPACA_MAX_SYMBOLS: ${ALPACA_MAX_SYMBOLS:-30}
+      ALPACA_CONNECTION_TIMEOUT_SECONDS: ${ALPACA_CONNECTION_TIMEOUT_SECONDS:-10}
       DATA_LAKE_ROOT: ${PROJECT_ROOT_HOST:-/workspace/stock}/data
       PYTHONPATH: /opt/stock/src
       SPARK_MASTER: spark://host.docker.internal:7077
       SPARK_DRIVER_MEMORY: 2g
       SPARK_SHUFFLE_PARTITIONS: "4"
+      SPARK_UI_PORT: ${SPARK_UI_PORT:-4040}
+      SPARK_CHECKPOINT_DIR: ${PROJECT_ROOT_HOST:-/workspace/stock}/data/checkpoints
       AIRFLOW_CONN_SPARK_DEFAULT: '{"conn_type":"spark","host":"spark://host.docker.internal:7077"}'
       SPARK_STANDALONE_MASTER: spark://host.docker.internal:7077
       SPARK_DRIVER_HOST: ${AIRFLOW_SPARK_DRIVER_IP:-172.29.240.10}
@@ -153,6 +163,7 @@ services:
     volumes: &airflow-volumes
       - ./airflow/airflow-db-url.sh:/opt/airflow/airflow-db-url.sh:ro
       - ./airflow/airflow-init.py:/opt/airflow/airflow-init.py:ro
+      - ./airflow/dags:/opt/airflow/dags:ro
       - ../src:/opt/stock/src:ro
       - ../data:${PROJECT_ROOT_HOST:-/workspace/stock}/data
       - airflow_logs:/opt/airflow/logs
@@ -166,8 +177,6 @@ services:
     mem_limit: 768m
 
   airflow-api-server:
-    profiles:
-      - airflow
     user: "${AIRFLOW_UID:-50000}:0"
     build:
       context: ./airflow
@@ -193,8 +202,6 @@ services:
       start_period: 60s
 
   airflow-scheduler:
-    profiles:
-      - airflow
     user: "${AIRFLOW_UID:-50000}:0"
     build:
       context: ./airflow
@@ -214,9 +221,11 @@ services:
       infrastructure: {}
       airflow_spark:
         ipv4_address: ${AIRFLOW_SPARK_DRIVER_IP:-172.29.240.10}
+    ports:
+      - "127.0.0.1:${SPARK_UI_PORT:-4040}:${SPARK_UI_PORT:-4040}"
     command: scheduler
     restart: unless-stopped
-    mem_limit: 1536m
+    mem_limit: 3g
     healthcheck:
       test:
         [
@@ -229,8 +238,6 @@ services:
       start_period: 60s
 
   airflow-dag-processor:
-    profiles:
-      - airflow
     user: "${AIRFLOW_UID:-50000}:0"
     build:
       context: ./airflow
@@ -257,8 +264,6 @@ services:
       start_period: 60s
 
   airflow-triggerer:
-    profiles:
-      - airflow
     user: "${AIRFLOW_UID:-50000}:0"
     build:
       context: ./airflow
@@ -428,9 +433,6 @@ services:
     mem_limit: 128m
 
   airflow-statsd-exporter:
-    profiles:
-      - airflow
-      - monitoring
     image: prom/statsd-exporter:v0.28.0
     command:
       - --statsd.mapping-config=/etc/statsd/statsd.yml

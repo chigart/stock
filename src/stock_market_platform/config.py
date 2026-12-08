@@ -112,6 +112,7 @@ class SparkSettings(BaseModel):
     checkpoint_dir: Path = Path("./data/checkpoints")
     driver_memory: str = "4g"
     shuffle_partitions: int = Field(default=4, ge=1)
+    ui_port: int = Field(default=4040, ge=1, le=65535)
     log_level: Literal[
         "ALL", "DEBUG", "ERROR", "FATAL", "INFO", "OFF", "TRACE", "WARN"
     ] = "WARN"
@@ -251,6 +252,7 @@ def load_spark_settings(
             "checkpoint_dir": values.get("SPARK_CHECKPOINT_DIR", "./data/checkpoints"),
             "driver_memory": values.get("SPARK_DRIVER_MEMORY", "4g"),
             "shuffle_partitions": values.get("SPARK_SHUFFLE_PARTITIONS", "4"),
+            "ui_port": values.get("SPARK_UI_PORT", "4040"),
             "log_level": values.get("SPARK_LOG_LEVEL", "WARN"),
             "kafka_starting_offsets": values.get(
                 "SPARK_KAFKA_STARTING_OFFSETS", "earliest"

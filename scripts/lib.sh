@@ -22,6 +22,6 @@ compose() {
         return 127
     fi
 
-    PROJECT_ROOT_HOST="$PROJECT_ROOT" \
+    PROJECT_ROOT_HOST="$PROJECT_ROOT" AIRFLOW_UID="$(id -u)" \
         docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" "$@"
 }

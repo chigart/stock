@@ -4,7 +4,10 @@ set -Eeuo pipefail
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib.sh"
 
-services=(kafka clickhouse postgres)
+services=(
+    kafka clickhouse postgres airflow-api-server airflow-scheduler
+    airflow-dag-processor airflow-triggerer
+)
 service_status="$(compose ps --all --format '{{.Service}}|{{.State}}|{{.Health}}')"
 declare -A service_rows=()
 

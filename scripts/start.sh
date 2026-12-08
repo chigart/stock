@@ -4,38 +4,55 @@ set -Eeuo pipefail
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib.sh"
 
-services=(kafka clickhouse postgres)
-health_timeout_seconds=180
+"$SCRIPT_DIR/check-airflow-config.sh"
 
-compose up -d
+wait_for_healthy_services() {
+    local -a services=("$@")
+    local health_timeout_seconds=300
+    local service_status
+    local row
+    local deadline=$((SECONDS + health_timeout_seconds))
+    local all_healthy
+    local service
 
-deadline=$((SECONDS + health_timeout_seconds))
-while (( SECONDS < deadline )); do
-    service_status="$(compose ps --all --format '{{.Service}}|{{.State}}|{{.Health}}')"
-    all_healthy=true
+    while (( SECONDS < deadline )); do
+        service_status="$(compose ps --all --format '{{.Service}}|{{.State}}|{{.Health}}')"
+        all_healthy=true
 
-    for service in "${services[@]}"; do
-        row="$(
-            awk -F'|' -v service="$service" \
-                '$1 == service { print $2 "|" $3; found = 1; exit } END { if (!found) exit 1 }' \
-                <<<"$service_status"
-        )" || row=""
+        for service in "${services[@]}"; do
+            row="$(
+                awk -F'|' -v service="$service" \
+                    '$1 == service { print $2 "|" $3; found = 1; exit } END { if (!found) exit 1 }' \
+                    <<<"$service_status"
+            )" || row=""
 
-        if [[ "$row" != 'running|healthy' ]]; then
-            all_healthy=false
-            break
+            if [[ "$row" != 'running|healthy' ]]; then
+                all_healthy=false
+                break
+            fi
+        done
+
+        if [[ "$all_healthy" == true ]]; then
+            return 0
         fi
+        sleep 5
     done
 
-    if [[ "$all_healthy" == true ]]; then
-        printf 'All infrastructure services are healthy.\n'
-        compose ps
-        exit 0
-    fi
+    compose ps
+    printf 'Services did not become healthy within %s seconds: %s\n' \
+        "$health_timeout_seconds" "${services[*]}" >&2
+    return 1
+}
 
-    sleep 5
-done
+compose up -d kafka clickhouse postgres
+wait_for_healthy_services kafka clickhouse postgres
+compose exec -T postgres /docker-entrypoint-initdb.d/01-create-app-user.sh
+"$SCRIPT_DIR/spark-standalone.sh" start
+"$SCRIPT_DIR/spark-standalone.sh" status
+compose up --build -d airflow-init airflow-api-server airflow-scheduler \
+    airflow-dag-processor airflow-triggerer airflow-statsd-exporter
+wait_for_healthy_services airflow-api-server airflow-scheduler \
+    airflow-dag-processor airflow-triggerer
 
+printf 'Default local stack is healthy, including Airflow and Spark Standalone.\n'
 compose ps
-printf 'Infrastructure did not become healthy within %s seconds.\n' "$health_timeout_seconds" >&2
-exit 1

@@ -41,6 +41,12 @@ make validate
 
 ## Starting and checking infrastructure
 
+The default local stack includes Kafka, ClickHouse, PostgreSQL, Airflow, and
+the host Spark Standalone worker. Before the first start, create `.env` from
+`.env.example`, configure the Airflow secrets, and run `make spark-setup` for
+the host Spark environment. See the [infrastructure guide](docs/infrastructure.md)
+for setup details.
+
 Start the services and wait for their health checks:
 
 ```bash
@@ -48,9 +54,9 @@ make up
 make status
 ```
 
-The services are Kafka, ClickHouse, and PostgreSQL. Host connections use
-`localhost` by default. See [the architecture overview](docs/architecture.md)
-and [infrastructure guide](docs/infrastructure.md) for service roles and
+Host connections use `localhost` by default. See
+[the architecture overview](docs/architecture.md) and
+[infrastructure guide](docs/infrastructure.md) for service roles and
 endpoints.
 
 ## Local browser UIs
@@ -60,9 +66,9 @@ are running:
 
 | Interface | URL | Availability |
 |---|---|---|
-| Airflow | [http://localhost:8080](http://localhost:8080) | After `make airflow-up`; use the Airflow credentials in `.env`. |
-| Spark application UI | [http://localhost:4040](http://localhost:4040) | While a local Spark batch or streaming application is running. Spark may select another port if 4040 is occupied; the batch log reports its actual UI URL. |
-| Spark Standalone master | [http://localhost:8081](http://localhost:8081) | After `make spark-standalone-start` or `make airflow-up`. |
+| Airflow | [http://localhost:8080](http://localhost:8080) | After `make up`; use the Airflow credentials in `.env`. |
+| Spark application UI | [http://localhost:4040](http://localhost:4040) | While a Spark task is running locally or in Airflow. `SPARK_UI_PORT` sets the fixed port (default `4040`); the task fails to bind if that port is occupied. |
+| Spark Standalone master | [http://localhost:8081](http://localhost:8081) | After `make up` or `make spark-standalone-start`. |
 | Spark Standalone worker | [http://localhost:8082](http://localhost:8082) | While the local Spark Standalone worker is running. |
 | Prometheus | [http://localhost:9090](http://localhost:9090) | After `make monitoring-up`; query metrics and inspect targets and alerts. |
 | Grafana | [http://localhost:3000](http://localhost:3000) | After `make monitoring-up`; sign in with `GRAFANA_ADMIN_USER` and `GRAFANA_ADMIN_PASSWORD` from `.env`. |
@@ -91,6 +97,7 @@ make logs
 make logs-kafka
 make logs-clickhouse
 make logs-postgres
+make logs-airflow
 ```
 
 To follow logs continuously, use the scripts directly:
@@ -143,27 +150,28 @@ python -m stock_market_platform historical silver
 python -m stock_market_platform historical warehouse
 python -m stock_market_platform historical marts
 python -m stock_market_platform historical gold --datasets game_daily_bars
-python -m stock_market_platform historical run --sample-fraction 0.05
 python -m stock_market_platform historical status
 ```
 
 The sample fraction uses deterministic row-level sampling; omit it only when
 you intend to process the full selected dataset. Bronze and Silver manifests,
 ClickHouse replay checkpoints, and versioned Gold manifests support safe
-reruns. Gold exports include market performance, instrument performance,
-daily trading volume, and game-ready daily bars. See the
+reruns. Run the complete Raw-to-Gold workflow with the
+`historical_batch_pipeline` DAG in Airflow; its default sample fraction is
+`0.05`. Gold exports include market performance, instrument performance,
+daily trading volume, and game-ready daily bars. Individual CLI stages remain
+available for debugging. See the
 [historical dataset guide](docs/ingestion/historical-dataset.md) for layer
 schemas, warehouse tables, metric rules, recovery behavior, and known data
 limitations. The existing `historical ingest` command remains available for
 the compatibility ClickHouse import described there.
 
-Airflow is optional and local-only. After configuring its credentials in
-`.env`, use `make airflow-up`; its manually triggered DAG defaults to a
-deterministic 5% sample and submits Spark Silver jobs to the host's Spark
-Standalone worker. Use `make airflow-down` to stop Airflow and host Spark
-without deleting data. See the [infrastructure guide](docs/infrastructure.md)
-for resource settings and the [historical dataset guide](docs/ingestion/historical-dataset.md)
-for DAG parameters and portable Gold exports.
+Airflow is the standard local orchestrator for complete workflows. `make up`
+starts it with the other services; `make airflow-up` is an alias. Trigger
+`historical_batch_pipeline` for historical data or
+`market_streaming_pipeline` for the continuous Alpaca-to-Spark workflow. Use
+`make airflow-down` to stop Airflow and host Spark while leaving the base
+services running, or `make down` to stop the full stack.
 
 ### Local Spark setup
 
@@ -200,11 +208,11 @@ session start downloads the pinned Spark 4.3 / Scala 2.13 Kafka connector from
 Maven Central.
 
 The host worker uses Python 3.11 to match the Airflow Spark driver; its
-environment is separate from the application's `.venv`. For Airflow batch
-runs, `make spark-standalone-start` starts a host Spark
-Standalone master and worker with two cores and 2 GiB worker memory.
-`make airflow-up` starts the opt-in Airflow services and connects them to that
-host cluster; the project source and data lake are shared with the host worker.
+environment is separate from the application's `.venv`. `make up` starts a
+host Spark Standalone master and worker with two cores and 2 GiB worker memory
+for Airflow batch runs. The project source and data lake are shared with the
+host worker. The streaming DAG runs Spark locally inside its Airflow task so
+that its Kafka and ClickHouse clients use the Compose network.
 
 Create a local Spark session to verify the setup:
 
@@ -216,30 +224,29 @@ See the [stream-processing operations guide](docs/stream-processing/operations.m
 for configuration, resource settings, checkpoint recovery, tests, and
 troubleshooting.
 
-After Kafka is running, start the streaming application:
+The standard streaming workflow is managed by Airflow:
 
 ```bash
-make clickhouse-init
-make stream-start
+make up
 ```
 
-This is equivalent to `python -m stock_market_platform stream start`. The
-command initializes and verifies the required Kafka topics before starting
-the independent Spark queries for processed trades, quotes, bars, trade
-aggregations, dead-letter events, and ClickHouse persistence. Initialize the
-versioned ClickHouse schema with `make clickhouse-init` before the first run;
-the application credentials must be configured in `.env`. Kafka and
-ClickHouse queries use separate checkpoints
-below `SPARK_CHECKPOINT_DIR/kafka` and `SPARK_CHECKPOINT_DIR/clickhouse`.
-Send SIGINT or SIGTERM to stop the queries gracefully. Topic initialization is
-safe to repeat: existing topics are
-preserved and configuration mismatches are reported without changing partition
-counts or deleting data. Structured logs include per-batch throughput, invalid,
-duplicate, and late-record counts, batch duration, and processing latency.
-Startup and shutdown health reports include query status, last successful
-batches, errors, and a point-in-time Kafka connectivity check. See the
-[checkpoint operations guidance](docs/stream-processing/operations.md#checkpoints-and-recovery)
+Trigger `market_streaming_pipeline` in Airflow to initialize topics and start
+Alpaca ingestion and Spark processing together. The run stays active while
+both streaming tasks run; cancel the DAG run in Airflow to stop them gracefully.
+The Spark task uses independent checkpoints below
+`SPARK_CHECKPOINT_DIR/kafka` and `SPARK_CHECKPOINT_DIR/clickhouse`. Topic
+initialization preserves existing topics and reports configuration mismatches.
+Structured logs include throughput, invalid, duplicate, and late-record counts,
+batch duration, processing latency, and startup/shutdown health reports. See
+the [checkpoint operations guidance](docs/stream-processing/operations.md#checkpoints-and-recovery)
 before resetting local streaming state.
+
+For individual task debugging, the CLI remains available:
+`python -m stock_market_platform stream start` starts the Spark component,
+while `python -m stock_market_platform ingest alpaca` starts the Alpaca
+component. Initialize the ClickHouse schema with `make clickhouse-init` before
+the first streaming run. Component commands can be stopped with SIGINT/SIGTERM
+or the existing `stream stop` command.
 
 Check or gracefully stop the locally started streaming process with:
 
@@ -308,12 +315,10 @@ shows how to run an example with `ClickHouseClient`.
    make ingest-alpaca-dry-run
    ```
 
-5. To publish live raw and supported canonical events to Kafka, run:
-
-   ```bash
-   make ingest-alpaca
-   ```
-
+5. To run the complete live ingestion and processing workflow, trigger
+   `market_streaming_pipeline` in Airflow. Its ingestion task publishes to
+   Kafka while its Spark task processes and persists the stream. Cancel the DAG
+   run to stop both tasks.
 6. Inspect canonical events with `make kafka-consume`. To inspect a bounded
    sample of raw Alpaca records locally, use:
 
@@ -402,11 +407,12 @@ For runnable partition, consumer-group, and rebalance experiments, see
 
 ## Integration tests
 
-Copy `.env.example` to `.env`, configure local service credentials, start
-infrastructure, and run the test suites:
+Copy `.env.example` to `.env`, configure local service and Airflow credentials,
+run `make spark-setup`, then start the default stack and run the test suites:
 
 ```bash
 cp .env.example .env
+make spark-setup
 make up
 make test-unit
 make test-integration
@@ -422,10 +428,12 @@ details.
 ## Spark streaming tests
 
 Install the optional Spark dependency and use Java 17, 21, or 25 before
-running the local Spark tests:
+running the local Spark tests. The default stack also requires the host Spark
+environment from `make spark-setup`:
 
 ```bash
 python -m pip install -e ".[spark]"
+make spark-setup
 make test-spark
 ```
 

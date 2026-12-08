@@ -28,13 +28,13 @@ from stock_market_platform.historical import (
     export_gold_datasets,
     get_ingestion_status,
     load_silver_to_clickhouse,
-    run_historical_pipeline,
     write_json_report,
 )
 from stock_market_platform.historical.marts import (
     mart_row_count_metrics,
     refresh_marts,
 )
+from stock_market_platform.logging_config import configure_cli_logging
 from stock_market_platform.observability import observe_pipeline_stage
 from stock_market_platform.spark.session import create_batch_spark_session
 
@@ -153,26 +153,6 @@ def add_historical_commands(parser: argparse.ArgumentParser) -> None:
     gold_parser.add_argument("--symbols", nargs="+")
     gold_parser.add_argument("--start-date", type=_iso_date)
     gold_parser.add_argument("--end-date", type=_iso_date)
-    run_parser = subcommands.add_parser(
-        "run", help="run the complete historical lake, warehouse, and Gold flow"
-    )
-    _add_selection_options(run_parser)
-    _add_lake_options(run_parser)
-    run_parser.add_argument("--start-date", type=_iso_date)
-    run_parser.add_argument("--end-date", type=_iso_date)
-    run_parser.add_argument(
-        "--gold-datasets",
-        nargs="+",
-        help="Gold products to export (default: all products)",
-    )
-    run_parser.add_argument(
-        "--sample-fraction",
-        type=_sample_fraction,
-        default=1.0,
-        help="deterministic fraction of source rows to ingest (default: 1.0)",
-    )
-
-
 def _inventory(args: argparse.Namespace) -> DatasetInventory:
     return discover_dataset(
         args.root,
@@ -351,43 +331,9 @@ def _gold(args: argparse.Namespace) -> int:
     return 0
 
 
-def _run(args: argparse.Namespace) -> int:
-    inventory = _inventory(args)
-    client = ClickHouseClient(load_clickhouse_settings())
-    try:
-        client.initialize_schema()
-        report = run_historical_pipeline(
-            inventory,
-            client,
-            root=_lake_root(args),
-            batch_size=args.batch_size,
-            sample_fraction=args.sample_fraction,
-            categories=tuple(args.categories) if args.categories else None,
-            symbols=tuple(args.symbols) if args.symbols else None,
-            files=tuple(args.files) if args.files else None,
-            start_date=args.start_date.isoformat() if args.start_date else None,
-            end_date=args.end_date.isoformat() if args.end_date else None,
-            gold_datasets=(
-                tuple(args.gold_datasets) if args.gold_datasets else None
-            ),
-        )
-    finally:
-        client.close()
-    _emit_model(report, args.output)
-    return int(report.silver.invalid_rows > 0 or report.silver.duplicate_rows > 0)
-
-
 def run_historical_command(args: argparse.Namespace) -> int:
-    logging.basicConfig(level=logging.INFO)
-    sample_fraction = getattr(args, "sample_fraction", None)
-    if sample_fraction is None:
-        logger.info("Starting historical %s command", args.historical_command)
-    else:
-        logger.info(
-            "Starting historical %s command (sample_fraction=%s)",
-            args.historical_command,
-            sample_fraction,
-        )
+    configure_cli_logging()
+    logger.info("Starting historical %s command", args.historical_command)
     try:
         if args.historical_command == "discover":
             return _discover(args)
@@ -409,8 +355,6 @@ def run_historical_command(args: argparse.Namespace) -> int:
             return _marts()
         if args.historical_command == "gold":
             return _gold(args)
-        if args.historical_command == "run":
-            return _run(args)
         raise ValueError(f"Unsupported historical command: {args.historical_command}")
     except (
         ClickHouseError,

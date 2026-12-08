@@ -200,8 +200,11 @@ original-byte-preserving DLQ serialization to `market.dlq`, configurable
 watermark-bounded deduplication for trades, quotes, and bars, per-batch
 throughput, invalid, duplicate, late, duration, and latency metrics,
 watermark-bounded one-minute trade aggregation, reusable Kafka serialization
-and checkpointed sink helpers, and idempotent topic initialization. Run
-`python -m stock_market_platform stream start` to start the application. Processed
+and checkpointed sink helpers, and idempotent topic initialization. The
+`market_streaming_pipeline` Airflow DAG is the standard way to run Alpaca
+ingestion and streaming processing together. The CLI
+`python -m stock_market_platform stream start` remains available for
+task-level debugging. Processed
 trades, quotes, bars, trade aggregations, and each input stream's dead letters
 run as independent named queries with separate checkpoints. Startup, query,
 batch, termination, checkpoint recovery candidates, and shutdown are logged

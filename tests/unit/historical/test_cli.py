@@ -1,16 +1,16 @@
 import csv
+import subprocess
+import sys
 from datetime import datetime
 from pathlib import Path
+
+import pytest
 
 from stock_market_platform import cli
 from stock_market_platform.config import ClickHouseSettings
 from stock_market_platform.historical import HistoricalIngestionReport
 from stock_market_platform.historical import cli as historical_cli
-from stock_market_platform.historical.models import (
-    HistoricalIngestionFileStatus,
-    HistoricalLayerReport,
-    HistoricalPipelineReport,
-)
+from stock_market_platform.historical.models import HistoricalIngestionFileStatus
 
 
 def _write_sample(path: Path, *, valid: bool = True) -> None:
@@ -49,6 +49,48 @@ def test_historical_discover_command_avoids_kafka(
     output = capsys.readouterr().out
     assert '"symbol": "AAPL"' in output
     assert '"row_count": 1' in output
+
+
+def test_historical_cli_sends_info_logs_to_stdout(tmp_path: Path) -> None:
+    raw_root = tmp_path / "raw"
+    _write_sample(raw_root / "nasdaq" / "AAA.csv")
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "stock_market_platform.historical.cli",
+            "discover",
+            "--root",
+            str(raw_root),
+        ],
+        capture_output=True,
+        check=True,
+        text=True,
+    )
+
+    assert "INFO:__main__:Starting historical discover command" in result.stdout
+    assert "Starting historical discover command" not in result.stderr
+
+
+def test_historical_cli_keeps_errors_on_stderr(tmp_path: Path) -> None:
+    raw_root = tmp_path / "empty-raw"
+    raw_root.mkdir()
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "stock_market_platform.historical.cli",
+            "discover",
+            "--root",
+            str(raw_root),
+        ],
+        capture_output=True,
+        text=True,
+    )
+
+    assert result.returncode == 1
+    assert "INFO:__main__:Starting historical discover command" in result.stdout
+    assert "ERROR:__main__:Historical dataset command failed" in result.stderr
 
 
 def test_historical_validate_returns_failure_for_invalid_rows(
@@ -166,129 +208,14 @@ def test_historical_status_serializes_checkpoint_rows(
     assert '"completed": true' in output
 
 
-def test_historical_run_passes_the_sample_fraction_and_lake_root(
-    tmp_path: Path,
-    monkeypatch,
-    capsys,
-    caplog,
+def test_historical_complete_workflow_requires_airflow(
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
-    caplog.set_level("INFO")
-    raw_root = tmp_path / "raw"
-    _write_sample(raw_root / "nasdaq" / "ABC.csv")
-    captured: dict[str, object] = {}
+    with pytest.raises(SystemExit) as exc_info:
+        cli.main(["historical", "run"])
 
-    class FakeClient:
-        def __init__(self, _settings: ClickHouseSettings) -> None:
-            del _settings
-
-        def initialize_schema(self) -> None:
-            captured["initialized"] = True
-
-        def close(self) -> None:
-            captured["closed"] = True
-
-    def run_pipeline(
-        inventory: object,
-        client: object,
-        *,
-        root: Path,
-        batch_size: int,
-        sample_fraction: float,
-        categories: tuple[str, ...] | None = None,
-        symbols: tuple[str, ...] | None = None,
-        files: tuple[str, ...] | None = None,
-        start_date: str | None = None,
-        end_date: str | None = None,
-        gold_datasets: tuple[str, ...] | None = None,
-    ) -> HistoricalPipelineReport:
-        captured.update(
-            {
-                "inventory": inventory,
-                "client": client,
-                "root": root,
-                "batch_size": batch_size,
-                "sample_fraction": sample_fraction,
-                "categories": categories,
-                "symbols": symbols,
-                "files": files,
-                "start_date": start_date,
-                "end_date": end_date,
-                "gold_datasets": gold_datasets,
-            }
-        )
-        return HistoricalPipelineReport(
-            bronze=HistoricalLayerReport(
-                layer="bronze",
-                files_processed=1,
-                files_skipped=0,
-                rows_processed=1,
-                rows_written=1,
-            ),
-            silver=HistoricalLayerReport(
-                layer="silver",
-                files_processed=1,
-                files_skipped=0,
-                rows_processed=1,
-                rows_written=1,
-            ),
-            warehouse=HistoricalLayerReport(
-                layer="warehouse",
-                files_processed=1,
-                files_skipped=0,
-                rows_processed=1,
-                rows_written=1,
-            ),
-            marts=(
-                "mart_daily_market_performance_yearly",
-                "mart_instrument_performance",
-                "mart_daily_trading_volume_yearly",
-            ),
-        )
-
-    monkeypatch.setattr(
-        historical_cli,
-        "load_clickhouse_settings",
-        lambda: ClickHouseSettings(password="test-password"),
-    )
-    monkeypatch.setattr(historical_cli, "ClickHouseClient", FakeClient)
-    monkeypatch.setattr(historical_cli, "run_historical_pipeline", run_pipeline)
-
-    result = cli.main(
-        [
-            "historical",
-            "run",
-            "--root",
-            str(raw_root),
-            "--lake-root",
-            str(tmp_path / "lake"),
-            "--sample-fraction",
-            "0.05",
-            "--batch-size",
-            "37",
-        ]
-    )
-
-    assert result == 0
-    assert captured["initialized"] is True
-    assert captured["closed"] is True
-    assert captured["sample_fraction"] == 0.05
-    assert captured["batch_size"] == 37
-    assert captured["root"] == tmp_path / "lake"
-    assert '"bronze"' in capsys.readouterr().out
-    assert "Starting historical run command" in caplog.text
-    assert "sample_fraction=0.05" in caplog.text
-
-
-def test_historical_sample_fraction_must_be_between_zero_and_one() -> None:
-    parser = historical_cli.argparse.ArgumentParser()
-    historical_cli.add_historical_commands(parser)
-
-    try:
-        parser.parse_args(["run", "--sample-fraction", "1.1"])
-    except SystemExit as error:
-        assert error.code == 2
-    else:
-        raise AssertionError("invalid sample fraction should be rejected")
+    assert exc_info.value.code == 2
+    assert "invalid choice: 'run'" in capsys.readouterr().err
 
 
 def test_standalone_historical_cli_dispatches_direct_subcommand(

@@ -153,6 +153,8 @@ with DAG(
             "'end_date': params.end_date} | tojson }}",
         ],
         conf={
+            "spark.ui.port": os.environ.get("SPARK_UI_PORT", "4040"),
+            "spark.port.maxRetries": "0",
             "spark.driver.host": os.environ.get(
                 "SPARK_DRIVER_HOST", "172.29.240.10"
             ),

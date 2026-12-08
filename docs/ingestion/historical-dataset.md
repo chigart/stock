@@ -189,8 +189,9 @@ python -m stock_market_platform historical gold \
   --symbols AAPL MSFT --start-date 2010-01-01 --end-date 2020-12-31
 ```
 
-The full `historical run` flow exports all Gold products by default. To limit
-products in a complete run, use `--gold-datasets` followed by dataset names.
+The Airflow `historical_batch_pipeline` DAG exports all Gold products by
+default. To limit products in a complete run, set the `gold_datasets` DAG
+parameter.
 
 ### Portable ClickHouse handoff
 
@@ -227,38 +228,28 @@ in the target environment's secret manager or environment configuration. This
 procedure is a portable data handoff only; no production deployment or
 database credentials are part of this local project.
 
-Start ClickHouse and initialize the schema before running the full flow. Use a
-deterministic 5% row sample for bounded end-to-end validation:
-
-```bash
-make up
-make clickhouse-init
-python -m stock_market_platform historical run \
-  --root data/raw --lake-root data --sample-fraction 0.05 --batch-size 10000
-```
-
-The fraction uses a stable hash of relative source path and row number, so
-reruns select the same sample. The default is `1.0`; omit `--sample-fraction`
-only when intentionally processing all selected input. Individual steps are
-available as `historical bronze`, `historical silver`,
-`historical warehouse`, `historical marts`, and `historical gold`.
-`historical gold` exports selected products from the existing ClickHouse
-Core/Marts.
-
-The opt-in Airflow profile runs the same stages through the manually triggered
-`historical_batch_pipeline` DAG. Its default sample fraction is `0.05`; task
+Start the default local stack with `make up`, then trigger
+`historical_batch_pipeline` in Airflow to run the complete workflow. Its
+default sample fraction is `0.05`; set `sample_fraction` to `1.0` to
+intentionally process all selected input. Sampling uses a stable hash of
+relative source path and row number, so retries select the same rows. DAG
 parameters support categories, symbols, relative source files, date ranges,
 and Gold product selection. The DAG uses the host Spark Standalone worker for
-Silver and ClickHouse for Core/Marts. See the [infrastructure guide](../infrastructure.md)
-for startup, resource limits, credentials, Spark networking, retries, and
-timeouts.
+Silver and ClickHouse for Core/Marts.
+
+Individual stages remain available for task-level debugging as
+`historical bronze`, `historical silver`, `historical warehouse`,
+`historical marts`, and `historical gold`. `historical gold` exports selected
+products from the existing ClickHouse Core/Marts. See the
+[infrastructure guide](../infrastructure.md) for startup, resource limits,
+credentials, Spark networking, retries, and timeouts.
 
 ## Compatibility ClickHouse import
 
-`historical ingest` remains available for compatibility. It writes normalized
-rows to `historical_daily_bars_yearly` and is separate from the
-medallion flow; use `historical run` for the Silver-backed DWH and ClickHouse
-Marts.
+`historical ingest` remains available for compatibility and task-level
+debugging. It writes normalized rows to `historical_daily_bars_yearly` and is
+separate from the medallion flow. Use the `historical_batch_pipeline` Airflow
+DAG for the Silver-backed DWH and ClickHouse Marts.
 
 Initialize ClickHouse after setting application credentials in `.env`:
 

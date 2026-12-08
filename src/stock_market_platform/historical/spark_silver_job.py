@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError, model_validator
 
 from stock_market_platform.config import load_spark_settings
 from stock_market_platform.historical.spark_silver import SparkSilverTransformer
+from stock_market_platform.logging_config import configure_cli_logging
 from stock_market_platform.observability import observe_pipeline_stage
 from stock_market_platform.spark.session import create_batch_spark_session
 
@@ -109,7 +110,7 @@ def run_silver_job(
 
 
 def main(argv: list[str] | None = None) -> int:
-    logging.basicConfig(level=logging.INFO)
+    configure_cli_logging()
     try:
         arguments = _arguments(argv)
         if arguments.batch_size < 1:

@@ -61,38 +61,40 @@ application runs independent named queries with separate checkpoints for
 processed trades, quotes, bars, trade aggregates, and each input's dead letters.
 Structured per-batch metrics and startup/shutdown health reports cover query
 status, data quality, Kafka reachability, and processing failures. A failed
-query is reported without stopping unrelated queries. Optional Airflow
-orchestration is provided for local historical batch processing; it is not
-part of the application deployment. A backend API and frontend are not
-implemented.
+query is reported without stopping unrelated queries. Airflow is included in
+the default local development stack and orchestrates the complete historical
+batch and continuous streaming workflows. Its DAGs invoke the existing
+ingestion and processing components; standalone CLI stages remain available
+for debugging. A backend API and frontend are not implemented.
 
 The current streaming path is:
 
 ```text
-Alpaca / synthetic events
-          │
-          ▼
- Python ingestion
-          │
-          ▼
-Kafka canonical market topics
-          │
-          ▼
-Spark Structured Streaming
- ├── validation, deduplication, event time
- ├── Kafka processed-event topics
- ├── Kafka dead-letter topic
- └── Kafka one-minute trade analytics
-          │
-          ├── market.processed.trades / quotes / bars
-          └── market.analytics.trade_1m
-                    │
-                    ▼
-             ClickHouse tables
-                    │
-                    ▼
-      Duplicate-aware analytical SQL
-       docs/analytics/queries/*.sql
+Airflow DAG: market_streaming_pipeline
+  ├── long-running Alpaca ingestion task
+  └── long-running Spark processing task
+
+Alpaca events → Python ingestion ───────────────┐
+Synthetic events → CLI producer ────────────────┴→ Kafka canonical topics
+                                                       │
+                                                       ▼
+                                        Spark Structured Streaming
+                                         ├── validation, deduplication, event time
+                                         ├── Kafka processed-event topics
+                                         ├── Kafka dead-letter topic
+                                         └── Kafka one-minute trade analytics
+                                                       │
+                              ┌────────────────────────┴───────────────┐
+                              ▼                                        ▼
+                 market.processed.trades / quotes / bars   market.analytics.trade_1m
+                              │                                        │
+                              └───────────────┬────────────────────────┘
+                                              ▼
+                                       ClickHouse tables
+                                              │
+                                              ▼
+                                 Duplicate-aware analytical SQL
+                                  docs/analytics/queries/*.sql
 ```
 
 Trade analytics are computed from the validated, deduplicated canonical trade
@@ -130,9 +132,10 @@ Historical daily data has an independent local medallion path. Immutable Raw
 CSV inputs are streamed into Bronze Parquet with source records and lineage,
 normalized and quality-checked with Spark into Silver Parquet, loaded into
 ClickHouse dimensional Core tables, materialized into ClickHouse Marts, and
-exported as versioned Gold Parquet products. Airflow can orchestrate these
-steps locally; the original bounded ClickHouse import remains available for
-compatibility and is separate from the medallion warehouse.
+exported as versioned Gold Parquet products. The `historical_batch_pipeline`
+Airflow DAG orchestrates this complete flow; individual CLI steps and the
+compatibility ClickHouse importer remain available for debugging and legacy
+use.
 
 ## Historical batch data flow
 
@@ -163,14 +166,16 @@ part counts. Gold exports daily market performance, instrument performance,
 daily trading volume, and game-ready daily bars with deterministic Parquet
 schemas, filters, manifest metadata, and SHA-256 checksums.
 
-The opt-in Airflow 3 Compose profile uses `LocalExecutor`, a dedicated
+The default Airflow 3 Compose services use `LocalExecutor`, a dedicated
 PostgreSQL metadata database, and separate API server, scheduler, DAG
 processor, and triggerer services. Its manual DAG runs Raw-to-Bronze, submits
 the Silver job to the host Spark Standalone worker, then loads Core, refreshes
-Marts, and exports Gold. It defaults to a deterministic 5% sample and supports
-date, category, symbol, file, and Gold-product parameters. Raw files remain
-available for replay and date-range backfills. Airflow and its dependencies
-are excluded from the application runtime.
+Marts, and exports Gold. The continuous streaming DAG initializes Kafka
+topics, then runs the existing Alpaca ingestion and Spark processing
+components in parallel. Historical processing defaults to a deterministic 5%
+sample and supports date, category, symbol, file, and Gold-product parameters.
+Raw files remain available for replay and date-range backfills. Airflow and
+its dependencies are excluded from the application runtime.
 
 PostgreSQL and ClickHouse have separate responsibilities: PostgreSQL is
 reserved for transactional application state, while ClickHouse is intended

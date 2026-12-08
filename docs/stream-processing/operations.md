@@ -53,18 +53,26 @@ versioned, additive schema before starting the streaming application:
 make clickhouse-init
 ```
 
-Start Kafka and initialize required topics, then start the application:
+The standard end-to-end workflow runs through the Airflow
+`market_streaming_pipeline` DAG. Start the default stack and initialize the
+ClickHouse schema once:
 
 ```bash
 make up
-make kafka-topics-init
-make stream-start
+make clickhouse-init
 ```
 
-Use Ctrl-C or SIGTERM for graceful shutdown. Check or stop a locally started
-process with `make stream-status` or `make stream-stop`. Process status is not a
-Spark query health check; inspect structured application logs for query
-failures, batch metrics, watermarks, and startup/shutdown health reports.
+Trigger the DAG in the Airflow UI. It initializes Kafka topics and starts the
+existing Alpaca ingestion and Spark processing components in parallel. The DAG
+remains active while they run; cancel its run in Airflow to stop both
+components gracefully.
+
+For task-level debugging, start the Spark component directly with
+`make stream-start` (it initializes Kafka topics first). Use Ctrl-C or SIGTERM
+for graceful shutdown, or check/stop the locally started process with
+`make stream-status` and `make stream-stop`. Process status is not a Spark
+query health check; inspect structured application logs for query failures,
+batch metrics, watermarks, and startup/shutdown health reports.
 
 ## Checkpoints and recovery
 
