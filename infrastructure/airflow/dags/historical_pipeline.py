@@ -14,6 +14,7 @@ from airflow.sdk import DAG, Param
 from airflow.sdk.definitions.param import ParamsDict
 
 _PROJECT_SOURCE = "/opt/stock/src"
+_BRONZE_JOB = f"{_PROJECT_SOURCE}/stock_market_platform/historical/spark_bronze_job.py"
 _SILVER_JOB = f"{_PROJECT_SOURCE}/stock_market_platform/historical/spark_silver_job.py"
 _DATASETS = (
     "daily_market_performance",
@@ -36,28 +37,8 @@ def _run_historical_command(command: str, **context: Any) -> None:
         "stock_market_platform.historical.cli",
         command,
     ]
-    if command in {"bronze", "silver", "warehouse", "gold"}:
+    if command in {"silver", "warehouse", "gold"}:
         args.extend(["--lake-root", lake_root])
-    if command == "bronze":
-        args.extend(
-            [
-                "--root",
-                str(params["raw_root"]),
-                "--sample-fraction",
-                str(params["sample_fraction"]),
-            ]
-        )
-    categories = params.get("categories") or []
-    symbols = params.get("symbols") or []
-    files = params.get("files") or []
-    if command == "bronze":
-        for option, values in (
-            ("--categories", categories),
-            ("--symbols", symbols),
-            ("--files", files),
-        ):
-            if values:
-                args.extend([option, *values])
     if command == "gold":
         args.extend(["--datasets", *(params.get("gold_datasets") or list(_DATASETS))])
         for option, key in (
@@ -74,10 +55,6 @@ def _run_historical_command(command: str, **context: Any) -> None:
             if params.get(key):
                 args.extend([option, str(params[key])])
     subprocess.run(args, check=True, cwd="/opt/airflow")
-
-
-def _run_bronze(**context: Any) -> None:
-    _run_historical_command("bronze", **context)
 
 
 def _run_core(**context: Any) -> None:
@@ -132,9 +109,33 @@ with DAG(
     }),
     tags=["historical", "batch"],
 ) as dag:
-    bronze = PythonOperator(
+    bronze = SparkSubmitOperator(
         task_id="raw_to_bronze",
-        python_callable=_run_bronze,
+        application=_BRONZE_JOB,
+        conn_id="spark_default",
+        deploy_mode="client",
+        name="historical-bronze",
+        driver_memory=os.environ.get("SPARK_DRIVER_MEMORY", "2g"),
+        application_args=[
+            "--raw-root",
+            "{{ params.raw_root }}",
+            "--lake-root",
+            "{{ params.lake_root }}",
+            "--sample-fraction",
+            "{{ params.sample_fraction }}",
+            "--selection-json",
+            "{{ {'categories': params.categories, 'symbols': params.symbols, "
+            "'files': params.files} | tojson }}",
+        ],
+        conf={
+            "spark.ui.port": os.environ.get("SPARK_UI_PORT", "4040"),
+            "spark.port.maxRetries": "0",
+            "spark.driver.host": os.environ.get(
+                "SPARK_DRIVER_HOST", "172.29.240.10"
+            ),
+            "spark.driver.bindAddress": "0.0.0.0",
+        },
+        verbose=True,
     )
     silver = SparkSubmitOperator(
         task_id="bronze_to_silver",

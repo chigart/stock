@@ -38,3 +38,13 @@ def test_historical_spark_ui_uses_the_fixed_port(dag_bag) -> None:
 
     assert silver_task.conf["spark.ui.port"] == "4040"
     assert silver_task.conf["spark.port.maxRetries"] == "0"
+
+
+def test_historical_bronze_uses_spark_and_preserves_task_order(dag_bag) -> None:
+    dag = dag_bag.dags["historical_batch_pipeline"]
+    bronze_task = dag.get_task("raw_to_bronze")
+
+    assert bronze_task.application.endswith("/historical/spark_bronze_job.py")
+    assert bronze_task.downstream_task_ids == {"bronze_to_silver"}
+    assert "--raw-root" in bronze_task.application_args
+    assert "--sample-fraction" in bronze_task.application_args

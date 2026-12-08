@@ -96,6 +96,9 @@ schema versions, row counts, source files, and ingestion status are recorded
 in atomic manifests. Parquet writes use bounded batches and temporary files
 that are atomically finalized. Re-running an unchanged file, schema, and
 sample selection skips completed output.
+The Airflow Bronze stage distributes independent CSV files across Spark tasks;
+each task streams its input and writes bounded PyArrow batches. The standalone
+`historical bronze` CLI continues to use the single-process ingestor.
 
 Spark Silver validates required fields, numeric values, positive prices,
 nonnegative whole-share volume, OHLC relationships, and row widths. Invalid
@@ -235,7 +238,7 @@ intentionally process all selected input. Sampling uses a stable hash of
 relative source path and row number, so retries select the same rows. DAG
 parameters support categories, symbols, relative source files, date ranges,
 and Gold product selection. The DAG uses the host Spark Standalone worker for
-Silver and ClickHouse for Core/Marts.
+Bronze and Silver, and ClickHouse for Core/Marts.
 
 Individual stages remain available for task-level debugging as
 `historical bronze`, `historical silver`, `historical warehouse`,
