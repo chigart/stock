@@ -166,6 +166,30 @@ schemas, warehouse tables, metric rules, recovery behavior, and known data
 limitations. The existing `historical ingest` command remains available for
 the compatibility ClickHouse import described there.
 
+### Historical trading simulator
+
+The standalone `stock_market_platform.simulator` engine runs against a
+validated Gold `game_daily_bars` export and does not require ClickHouse, the
+backend, or the frontend after export. Inspect the selected dataset to list
+source-qualified instrument keys, then run a simulation:
+
+```bash
+python -m stock_market_platform simulator inspect --gold-dir data/gold
+python -m stock_market_platform simulator run \
+  --gold-dir data/gold \
+  --instrument-keys replace-with-instrument-key \
+  --start-date 2010-01-01 --end-date 2020-12-31 \
+  --starting-cash 100000 \
+  --order replace-with-instrument-key,buy,market,10
+```
+
+The equivalent standalone entry point is
+`python -m stock_market_platform.simulator`. When the Gold manifest contains
+multiple game-bar exports, pass the desired Gold-relative Parquet path with
+`--dataset-path`. The CLI prints JSON with session valuations, positions,
+orders, executions, and performance metrics; simulation state is in-memory
+and is not persisted.
+
 Airflow is the standard local orchestrator for complete workflows. `make up`
 starts it with the other services; `make airflow-up` is an alias. Trigger
 `historical_batch_pipeline` for historical data or

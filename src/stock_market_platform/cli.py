@@ -46,6 +46,7 @@ from stock_market_platform.providers.alpaca.mapper import AlpacaProviderMessage
 from stock_market_platform.providers.alpaca.normalizer import (
     normalize_alpaca_message,
 )
+from stock_market_platform.simulator.cli import run_simulator_command
 from stock_market_platform.spark.application import run_streaming_application
 from stock_market_platform.stream_process import (
     StreamProcessError,
@@ -395,6 +396,8 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "historical":
         return run_historical_command(args)
+    if args.command == "simulator":
+        return run_simulator_command(args)
     if args.command == "produce":
         return _produce(args)
     if args.command == "consume":

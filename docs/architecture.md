@@ -137,6 +137,11 @@ Airflow DAG orchestrates this complete flow; individual CLI steps and the
 compatibility ClickHouse importer remain available for debugging and legacy
 use.
 
+The standalone `stock_market_platform.simulator` package consumes verified
+Gold `game_daily_bars` Parquet exports. It replays observed sessions without
+future-bar access and maintains in-memory order and portfolio state; it has no
+backend, database, or frontend dependency.
+
 ## Historical batch data flow
 
 The local streaming path and its event contracts are implemented. The

@@ -1,0 +1,111 @@
+import hashlib
+import json
+from collections.abc import MutableMapping
+from datetime import date
+from pathlib import Path
+
+import pyarrow as pa
+import pyarrow.parquet as pq
+import pytest
+
+from stock_market_platform.simulator.dataset import load_gold_market_data
+from tests.unit.simulator.conftest import make_bar
+
+
+def test_load_gold_market_data_validates_and_indexes_selected_bars(
+    tmp_path: Path,
+    gold_writer,
+) -> None:
+    gold_writer(
+        tmp_path,
+        [
+            make_bar("key-a", date(2020, 1, 2)),
+            make_bar("key-a", date(2020, 1, 3)),
+            make_bar("key-b", date(2020, 1, 3), category="nyse"),
+        ],
+    )
+
+    data = load_gold_market_data(
+        tmp_path,
+        instrument_keys=("key-a",),
+        start_date=date(2020, 1, 2),
+        end_date=date(2020, 1, 3),
+    )
+
+    assert data.sessions == (date(2020, 1, 2), date(2020, 1, 3))
+    assert data.instruments["key-a"].symbol == "KEY-A"
+    bar = data.bar_for("key-a", date(2020, 1, 2))
+    assert bar is not None
+    assert bar.close == 11
+    session_bars = data.bars_on(date(2020, 1, 3))
+    assert tuple(session_bars) == ("key-a",)
+    assert not isinstance(session_bars, MutableMapping)
+
+
+def test_load_gold_rejects_checksum_mismatch(tmp_path: Path, gold_writer) -> None:
+    dataset = gold_writer(tmp_path, [make_bar("key-a", date(2020, 1, 2))])
+    with dataset.open("ab") as output:
+        output.write(b"changed")
+
+    with pytest.raises(ValueError, match="checksum mismatch"):
+        load_gold_market_data(
+            tmp_path,
+            instrument_keys=("key-a",),
+            start_date=date(2020, 1, 2),
+            end_date=date(2020, 1, 2),
+        )
+
+
+def test_load_gold_rejects_duplicate_instrument_sessions(
+    tmp_path: Path,
+    gold_writer,
+) -> None:
+    gold_writer(
+        tmp_path,
+        [
+            make_bar("key-a", date(2020, 1, 2)),
+            make_bar("key-a", date(2020, 1, 2), close="10"),
+        ],
+    )
+
+    with pytest.raises(ValueError, match="Ambiguous duplicate"):
+        load_gold_market_data(
+            tmp_path,
+            instrument_keys=("key-a",),
+            start_date=date(2020, 1, 2),
+            end_date=date(2020, 1, 2),
+        )
+
+
+def test_load_gold_requires_requested_instrument_coverage(
+    tmp_path: Path,
+    gold_writer,
+) -> None:
+    gold_writer(tmp_path, [make_bar("key-a", date(2020, 1, 2))])
+
+    with pytest.raises(ValueError, match="unavailable"):
+        load_gold_market_data(
+            tmp_path,
+            instrument_keys=("missing",),
+            start_date=date(2020, 1, 2),
+            end_date=date(2020, 1, 2),
+        )
+
+
+def test_load_gold_rejects_schema_mismatch(tmp_path: Path, gold_writer) -> None:
+    dataset = gold_writer(tmp_path, [make_bar("key-a", date(2020, 1, 2))])
+    pq.write_table(pa.table({"unexpected": [1]}), dataset)
+    manifest_path = tmp_path / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["datasets"][0]["sha256"] = hashlib.sha256(
+        dataset.read_bytes()
+    ).hexdigest()
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="schema mismatch"):
+        load_gold_market_data(
+            tmp_path,
+            instrument_keys=("key-a",),
+            start_date=date(2020, 1, 2),
+            end_date=date(2020, 1, 2),
+        )

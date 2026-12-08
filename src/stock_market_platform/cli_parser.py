@@ -3,6 +3,7 @@
 import argparse
 
 from stock_market_platform.historical.cli import add_historical_commands
+from stock_market_platform.simulator.cli import add_simulator_commands
 
 
 def _non_negative_int(value: str) -> int:
@@ -111,4 +112,8 @@ def build_parser() -> argparse.ArgumentParser:
         "historical", help="discover, validate, and ingest historical datasets"
     )
     add_historical_commands(historical_parser)
+    simulator_parser = commands.add_parser(
+        "simulator", help="run deterministic historical trading simulations"
+    )
+    add_simulator_commands(simulator_parser)
     return parser

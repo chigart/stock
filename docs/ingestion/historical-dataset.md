@@ -184,6 +184,55 @@ The daily market mart is already aggregated by source/category/date and cannot
 apply a symbol filter. When symbols are requested, the manifest records that
 the daily-market product did not apply that filter.
 
+### Historical trading simulator
+
+The standalone `stock_market_platform.simulator` package consumes a Gold
+`game_daily_bars` export and does not connect to ClickHouse. Inspect an export
+to discover stable, source-qualified instrument keys and their observed
+coverage:
+
+```bash
+python -m stock_market_platform simulator inspect --gold-dir data/gold
+```
+
+Run a simulation with selected keys, inclusive dates, and optional order
+arguments:
+
+```bash
+python -m stock_market_platform simulator run \
+  --gold-dir data/gold \
+  --instrument-keys replace-with-instrument-key \
+  --start-date 2010-01-01 --end-date 2020-12-31 \
+  --starting-cash 100000 --transaction-fee 1 --slippage-bps 5 \
+  --order replace-with-instrument-key,buy,market,10
+```
+
+Both commands verify the manifest version, Gold schema version, Parquet
+schema, row count, and SHA-256 before use. If the manifest contains multiple
+game-bar exports, specify the Gold-relative Parquet path with
+`--dataset-path`. The loader requires each selected key to exist and have bars
+in the requested range, and rejects duplicate instrument/session bars.
+Dates where another selected instrument has data but a key has no bar are
+reported during replay.
+
+The session calendar is the sorted union of observed dates in the selected
+export; it does not infer exchange holidays or sessions absent from all
+selected instruments. Orders may be submitted before the first session or
+after a completed session, and are eligible no earlier than the next observed
+session. Market orders use that session's open. Limit orders fill at a
+favorable opening gap or at the limit when the completed daily range reaches
+it. Since daily bars cannot establish intraday ordering or liquidity, fills
+are deterministic and all-or-none; unfilled limits remain pending until
+cancelled or simulation end. Portfolio valuation uses each session's close
+and carries forward the last available close for a held instrument with a
+missing bar.
+
+Raw OHLCV drives execution and valuation. Adjusted close is retained in Gold
+but is not used to infer split or dividend events; corporate actions,
+point-in-time universe completeness, and survivorship bias are not modeled.
+The CLI emits a JSON report, and simulation state is in-memory rather than
+persisted. See [Milestone 9](../milestone9.md) for the delivered engine scope.
+
 Export all products, or choose products and filters:
 
 ```bash
