@@ -42,7 +42,7 @@ _SILVER_COLUMNS = (
 
 def build_silver_frame(
     spark: "SparkSession",
-    source_path: Path,
+    source_path: Path | Sequence[Path],
     *,
     source_columns: tuple[str, ...],
     symbols: Sequence[str] | None,
@@ -63,7 +63,12 @@ def build_silver_frame(
     if missing or duplicates:
         return None, missing, duplicates
 
-    bronze = spark.read.parquet(str(source_path))
+    bronze_paths = (
+        [str(path) for path in source_path]
+        if isinstance(source_path, Sequence)
+        else [str(source_path)]
+    )
+    bronze = spark.read.parquet(*bronze_paths)
     value_index = {name: index for index, name in enumerate(source_columns)}
 
     def source_value(field: str) -> "Column":
@@ -122,88 +127,94 @@ def build_silver_frame(
         "_raw_close",
         "_raw_volume",
     )
-    frame = frame.withColumn(
-        "_q_row_width",
-        F.col("_source_value_count") != F.lit(len(source_columns)),
-    ).withColumn(
-        "_q_missing_value",
-        any_true(
-            [
-                F.col(field).isNull() | (F.length(F.trim(F.col(field))) == 0)
-                for field in required_raw
-            ]
-        ),
-    ).withColumn(
-        "_q_invalid_date",
-        F.col("trade_date").isNull(),
-    ).withColumn(
-        "_q_invalid_number",
-        any_true(
-            [
-                F.col(raw_field).isNotNull()
-                & (F.length(F.trim(F.col(raw_field))) > 0)
-                & (
-                    ~F.col(raw_field).rlike(_NUMBER_PATTERN)
-                    | F.col(f"_{field}_number").isNull()
-                    | F.isnan(F.col(f"_{field}_number"))
-                    | (
-                        F.abs(F.col(f"_{field}_number"))
-                        == F.lit(float("inf"))
-                    )
-                )
-                for raw_field, field in (
-                    ("_raw_open", "open"),
-                    ("_raw_high", "high"),
-                    ("_raw_low", "low"),
-                    ("_raw_close", "close"),
-                    ("_raw_volume", "volume"),
-                    ("_raw_adjusted_close", "adjusted_close"),
-                )
-            ]
-        ),
-    ).withColumn(
-        "_q_invalid_price",
-        any_true(
-            [
-                F.col(f"_{field}_number").isNotNull()
-                & (F.col(f"_{field}_number") <= 0)
-                for field in ("open", "high", "low", "close")
-            ]
-            + [
-                F.col("_adjusted_close_number").isNotNull()
-                & (F.col("_adjusted_close_number") <= 0)
-            ]
-        ),
-    ).withColumn(
-        "_q_invalid_volume",
-        F.col("_volume_number").isNotNull()
-        & (
-            (F.col("_volume_number") < 0)
-            | (F.col("_volume_number") != F.floor(F.col("_volume_number")))
-        ),
-    ).withColumn(
-        "_q_missing_symbol",
-        F.col("symbol").isNull() | (F.length(F.col("symbol")) == 0),
-    ).withColumn(
-        "_q_invalid_ohlc",
-        F.col("_open_number").isNotNull()
-        & F.col("_high_number").isNotNull()
-        & F.col("_low_number").isNotNull()
-        & F.col("_close_number").isNotNull()
-        & (
-            F.col("_high_number")
-            < F.greatest("_open_number", "_low_number", "_close_number")
+    frame = (
+        frame.withColumn(
+            "_q_row_width",
+            F.col("_source_value_count") != F.lit(len(source_columns)),
         )
-        | (
+        .withColumn(
+            "_q_missing_value",
+            any_true(
+                [
+                    F.col(field).isNull() | (F.length(F.trim(F.col(field))) == 0)
+                    for field in required_raw
+                ]
+            ),
+        )
+        .withColumn(
+            "_q_invalid_date",
+            F.col("trade_date").isNull(),
+        )
+        .withColumn(
+            "_q_invalid_number",
+            any_true(
+                [
+                    F.col(raw_field).isNotNull()
+                    & (F.length(F.trim(F.col(raw_field))) > 0)
+                    & (
+                        ~F.col(raw_field).rlike(_NUMBER_PATTERN)
+                        | F.col(f"_{field}_number").isNull()
+                        | F.isnan(F.col(f"_{field}_number"))
+                        | (F.abs(F.col(f"_{field}_number")) == F.lit(float("inf")))
+                    )
+                    for raw_field, field in (
+                        ("_raw_open", "open"),
+                        ("_raw_high", "high"),
+                        ("_raw_low", "low"),
+                        ("_raw_close", "close"),
+                        ("_raw_volume", "volume"),
+                        ("_raw_adjusted_close", "adjusted_close"),
+                    )
+                ]
+            ),
+        )
+        .withColumn(
+            "_q_invalid_price",
+            any_true(
+                [
+                    F.col(f"_{field}_number").isNotNull()
+                    & (F.col(f"_{field}_number") <= 0)
+                    for field in ("open", "high", "low", "close")
+                ]
+                + [
+                    F.col("_adjusted_close_number").isNotNull()
+                    & (F.col("_adjusted_close_number") <= 0)
+                ]
+            ),
+        )
+        .withColumn(
+            "_q_invalid_volume",
+            F.col("_volume_number").isNotNull()
+            & (
+                (F.col("_volume_number") < 0)
+                | (F.col("_volume_number") != F.floor(F.col("_volume_number")))
+            ),
+        )
+        .withColumn(
+            "_q_missing_symbol",
+            F.col("symbol").isNull() | (F.length(F.col("symbol")) == 0),
+        )
+        .withColumn(
+            "_q_invalid_ohlc",
             F.col("_open_number").isNotNull()
             & F.col("_high_number").isNotNull()
             & F.col("_low_number").isNotNull()
             & F.col("_close_number").isNotNull()
             & (
-                F.col("_low_number")
-                > F.least("_open_number", "_high_number", "_close_number")
+                F.col("_high_number")
+                < F.greatest("_open_number", "_low_number", "_close_number")
             )
-        ),
+            | (
+                F.col("_open_number").isNotNull()
+                & F.col("_high_number").isNotNull()
+                & F.col("_low_number").isNotNull()
+                & F.col("_close_number").isNotNull()
+                & (
+                    F.col("_low_number")
+                    > F.least("_open_number", "_high_number", "_close_number")
+                )
+            ),
+        )
     )
     frame = frame.withColumn(
         "_invalid",
@@ -218,7 +229,9 @@ def build_silver_frame(
     if end_date is not None:
         frame = frame.filter(F.col("trade_date") <= F.lit(end_date))
 
-    window = Window.partitionBy("symbol", "trade_date").orderBy("source_row")
+    window = Window.partitionBy("source_file", "symbol", "trade_date").orderBy(
+        "source_row"
+    )
     valid = frame.filter(~F.col("_invalid")).withColumn(
         "_duplicate_rank",
         F.row_number().over(window),

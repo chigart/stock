@@ -100,6 +100,9 @@ sample selection skips completed output.
 Spark Silver validates required fields, numeric values, positive prices,
 nonnegative whole-share volume, OHLC relationships, and row widths. Invalid
 records are excluded from Silver and counted by issue code in its manifest.
+Spark processes up to 100 Bronze files with the same source header per batch,
+sharing the Spark aggregation and Parquet write while preserving per-file
+quality counts, replay checkpoints, and Silver output paths.
 Silver preserves source numeric values as strings so Spark's floating-point
 evaluation does not alter source precision. The ClickHouse loader parses
 these values as decimal; Core prices and adjusted close use `Decimal(76,38)`

@@ -6,6 +6,7 @@ from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
 from typing import cast
+from unittest.mock import Mock
 
 from pyspark.sql import SparkSession
 
@@ -53,7 +54,9 @@ def test_spark_silver_validates_deduplicates_and_is_replay_safe(
     report = transformer.transform()
     manifest_path = lake_root / "silver" / "manifest.json"
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    silver_path = manifest_path.parent / manifest["files"]["nasdaq/ABC.csv"]["output_file"]
+    silver_path = (
+        manifest_path.parent / manifest["files"]["nasdaq/ABC.csv"]["output_file"]
+    )
     rows = list(load_silver_rows(silver_path))
     repeated = transformer.transform()
 
@@ -79,31 +82,15 @@ def test_spark_silver_validates_deduplicates_and_is_replay_safe(
     assert len(silver_files(lake_root)) == 1
 
 
-def test_spark_silver_logs_input_progress(
-    caplog,
-    monkeypatch,
-    tmp_path: Path,
-) -> None:
-    raw_root = tmp_path / "raw"
-    _write_rows(
-        raw_root / "nasdaq" / "ABC.csv",
-        [("02-01-2020", "9", "10", "100", "12", "11", "10.5")],
-    )
+def test_spark_silver_logs_input_progress(caplog, tmp_path: Path) -> None:
+    source = tmp_path / "raw" / "nasdaq" / "ABC.csv"
+    source.parent.mkdir(parents=True)
+    with source.open("w", encoding="utf-8", newline="") as output:
+        writer = csv.writer(output)
+        writer.writerow(("Date", "Open"))
+        writer.writerow(("02-01-2020", "10"))
     lake_root = tmp_path / "lake"
-    BronzeParquetIngestor(root=lake_root).ingest(discover_dataset(raw_root))
-
-    def missing_schema_frame(
-        *args: object,
-        **kwargs: object,
-    ) -> tuple[None, tuple[str, ...], tuple[str, ...]]:
-        del args, kwargs
-        return None, ("required_column",), ()
-
-    monkeypatch.setattr(
-        spark_silver,
-        "build_silver_frame",
-        missing_schema_frame,
-    )
+    BronzeParquetIngestor(root=lake_root).ingest(discover_dataset(tmp_path / "raw"))
 
     with caplog.at_level(
         logging.INFO,
@@ -117,6 +104,10 @@ def test_spark_silver_logs_input_progress(
     assert report.files_processed == 1
     assert "Starting Spark Silver transformation: source_files=1" in caplog.text
     assert "Spark Silver progress: input 1/1" in caplog.text
+    entry = json.loads(
+        (lake_root / "silver" / "manifest.json").read_text(encoding="utf-8")
+    )["files"]["nasdaq/ABC.csv"]
+    assert entry["status"] == "invalid_schema"
 
 
 def test_spark_silver_selection_is_deterministic_and_preserves_decimal_text(
@@ -150,7 +141,9 @@ def test_spark_silver_selection_is_deterministic_and_preserves_decimal_text(
     )
     manifest_path = lake_root / "silver" / "manifest.json"
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    output_path = manifest_path.parent / manifest["files"]["nyse/FINE.csv"]["output_file"]
+    output_path = (
+        manifest_path.parent / manifest["files"]["nyse/FINE.csv"]["output_file"]
+    )
     rows = list(load_silver_rows(output_path))
     replay = transformer.transform(
         symbols=("FINE",),
@@ -168,7 +161,9 @@ def test_spark_silver_selection_is_deterministic_and_preserves_decimal_text(
     assert Decimal(open_value) == Decimal("7.010827745752594e-23")
 
 
-def test_spark_silver_rejects_reversed_date_range(spark_session, tmp_path: Path) -> None:
+def test_spark_silver_rejects_reversed_date_range(
+    spark_session, tmp_path: Path
+) -> None:
     transformer = SparkSilverTransformer(spark_session, root=tmp_path / "lake")
 
     try:
@@ -212,6 +207,45 @@ def test_spark_silver_deduplicates_each_ticker_and_tracks_empty_selection(
     assert empty_report.rows_written == 0
     assert empty_manifest["files"]["delisted/assets.csv"]["status"] == "complete_empty"
     assert silver_files(lake_root) == ()
+
+
+def test_spark_silver_batches_compatible_files_without_cross_file_deduplication(
+    spark_session,
+    monkeypatch,
+    tmp_path: Path,
+) -> None:
+    raw_root = tmp_path / "raw"
+    for filename in ("first.csv", "second.csv"):
+        source = raw_root / "delisted" / filename
+        source.parent.mkdir(parents=True, exist_ok=True)
+        with source.open("w", encoding="utf-8", newline="") as output:
+            writer = csv.writer(output)
+            writer.writerow(
+                ("TICKER", "DATE", "LOW", "OPEN", "VOLUME", "HIGH", "CLOSE")
+            )
+            volume = "100" if filename == "first.csv" else "101"
+            writer.writerow(("ABC", "2020-01-02", "9", "10", volume, "12", "11"))
+
+    lake_root = tmp_path / "lake"
+    BronzeParquetIngestor(root=lake_root).ingest(discover_dataset(raw_root))
+    process_batch = spark_silver.process_silver_batch
+    batch_spy = Mock(wraps=process_batch)
+    monkeypatch.setattr(spark_silver, "process_silver_batch", batch_spy)
+    report = SparkSilverTransformer(spark_session, root=lake_root).transform()
+
+    manifest = json.loads(
+        (lake_root / "silver" / "manifest.json").read_text(encoding="utf-8")
+    )
+    entries = manifest["files"]
+    assert batch_spy.call_count == 1
+    assert report.rows_written == 2
+    assert entries["delisted/first.csv"]["rows_written"] == 1
+    assert entries["delisted/second.csv"]["rows_written"] == 1
+    for source_file in ("delisted/first.csv", "delisted/second.csv"):
+        output_path = lake_root / "silver" / entries[source_file]["output_file"]
+        rows = list(load_silver_rows(output_path))
+        assert len(rows) == 1
+        assert rows[0]["symbol"] == "ABC"
 
 
 def test_silver_job_can_continue_after_recording_quality_findings(

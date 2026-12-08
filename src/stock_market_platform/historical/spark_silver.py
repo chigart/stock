@@ -3,12 +3,10 @@
 import hashlib
 import json
 import logging
-import shutil
 from collections.abc import Iterator, Sequence
 from datetime import date
 from pathlib import Path
 from typing import TYPE_CHECKING
-from uuid import uuid4
 
 import pyarrow.dataset as ds
 
@@ -21,16 +19,18 @@ from stock_market_platform.historical.lake import (
     write_json_atomic,
 )
 from stock_market_platform.historical.models import HistoricalLayerReport
-from stock_market_platform.historical.spark_silver_frame import (
-    _QUALITY_FLAGS,
-    _SILVER_COLUMNS,
-    build_silver_frame,
+from stock_market_platform.historical.schema import resolve_columns
+from stock_market_platform.historical.spark_silver_batch import (
+    SilverBatchFile,
+    process_silver_batch,
 )
+from stock_market_platform.historical.spark_silver_frame import _SILVER_COLUMNS
 
 if TYPE_CHECKING:
     from pyspark.sql import SparkSession
 
 logger = logging.getLogger(__name__)
+_SOURCE_FILE_BATCH_SIZE = 100
 _SILVER_SCHEMA_VERSION = "3"
 _STRING_FIELDS = frozenset(
     {
@@ -164,9 +164,6 @@ class SparkSilverTransformer:
         start_date: date | str | None = None,
         end_date: date | str | None = None,
     ) -> HistoricalLayerReport:
-        from pyspark import StorageLevel
-        from pyspark.sql import functions as F
-
         selected_start = _selection_date(start_date, "start_date")
         selected_end = _selection_date(end_date, "end_date")
         if (
@@ -214,192 +211,170 @@ class SparkSilverTransformer:
             extra={"source_files": len(source_entries)},
         )
 
-        for file_index, (source_file, entry) in enumerate(source_entries, start=1):
-            source_columns = entry.get("source_columns")
-            output_file = entry.get("output_file")
-            bronze_fingerprint = entry.get("artifact_fingerprint")
-            category = entry.get("category")
-            symbol = entry.get("symbol")
-            if (
-                not isinstance(source_columns, list)
-                or not all(isinstance(value, str) for value in source_columns)
-                or not isinstance(output_file, str)
-                or not isinstance(bronze_fingerprint, str)
-                or not isinstance(category, str)
-                or not isinstance(symbol, str)
-            ):
-                raise ValueError(f"Invalid Bronze manifest entry for {source_file}")
+        bronze_root = layer_path("bronze", self._lake_root)
+        for batch_start in range(0, len(source_entries), _SOURCE_FILE_BATCH_SIZE):
+            batch_entries = source_entries[
+                batch_start : batch_start + _SOURCE_FILE_BATCH_SIZE
+            ]
+            pending_by_schema: dict[tuple[str, ...], list[SilverBatchFile]] = {}
+            metadata_by_file: dict[str, dict[str, object]] = {}
 
-            logger.info(
-                "Spark Silver progress: input %d/%d, processed=%d skipped=%d "
-                "rows_processed=%d rows_written=%d category=%s symbol=%s",
-                file_index,
-                len(source_entries),
-                files_processed,
-                files_skipped,
-                rows_processed,
-                rows_written,
-                category,
-                symbol,
-                extra={
-                    "file_index": file_index,
-                    "total_files": len(source_entries),
-                    "files_processed": files_processed,
-                    "files_skipped": files_skipped,
-                    "rows_processed": rows_processed,
-                    "rows_written": rows_written,
-                    "category": category,
-                    "symbol": symbol,
-                },
-            )
+            for offset, (source_file, entry) in enumerate(batch_entries):
+                source_columns = entry.get("source_columns")
+                output_file = entry.get("output_file")
+                bronze_fingerprint = entry.get("artifact_fingerprint")
+                category = entry.get("category")
+                symbol = entry.get("symbol")
+                if (
+                    not isinstance(source_columns, list)
+                    or not all(isinstance(value, str) for value in source_columns)
+                    or not isinstance(output_file, str)
+                    or not isinstance(bronze_fingerprint, str)
+                    or not isinstance(category, str)
+                    or not isinstance(symbol, str)
+                ):
+                    raise ValueError(f"Invalid Bronze manifest entry for {source_file}")
 
-            fingerprint = hashlib.sha256(
-                (
-                    f"{bronze_fingerprint}:{selection_fingerprint}:"
-                    f"{_SILVER_SCHEMA_VERSION}:{DATASET_VERSION}"
-                ).encode("utf-8")
-            ).hexdigest()
-            output_path = _output_path(
-                self._root,
-                category=category,
-                symbol=symbol,
-                artifact_fingerprint=fingerprint,
-            )
-            previous = files_manifest.get(source_file)
-            if (
-                isinstance(previous, dict)
-                and previous.get("file_fingerprint") == fingerprint
-                and (
-                    (
-                        previous.get("status") == "complete"
-                        and previous.get("output_file")
-                        == output_path.relative_to(self._root).as_posix()
-                        and output_path.is_dir()
-                    )
-                    or previous.get("status") == "complete_empty"
+                file_index = batch_start + offset + 1
+                logger.info(
+                    "Spark Silver progress: input %d/%d, processed=%d skipped=%d "
+                    "rows_processed=%d rows_written=%d category=%s symbol=%s",
+                    file_index,
+                    len(source_entries),
+                    files_processed,
+                    files_skipped,
+                    rows_processed,
+                    rows_written,
+                    category,
+                    symbol,
+                    extra={
+                        "file_index": file_index,
+                        "total_files": len(source_entries),
+                        "files_processed": files_processed,
+                        "files_skipped": files_skipped,
+                        "rows_processed": rows_processed,
+                        "rows_written": rows_written,
+                        "category": category,
+                        "symbol": symbol,
+                    },
                 )
-            ) or (
-                isinstance(previous, dict)
-                and previous.get("file_fingerprint") == fingerprint
-                and previous.get("status") == "invalid_schema"
-            ):
-                files_skipped += 1
-                continue
 
-            bronze_path = _safe_parquet_path(
-                layer_path("bronze", self._lake_root),
-                output_file,
-            )
-            frame, missing_columns, duplicate_columns = build_silver_frame(
-                self._spark,
-                bronze_path,
-                source_columns=tuple(source_columns),
-                symbols=symbols,
-                start_date=selected_start,
-                end_date=selected_end,
-            )
-            if frame is None:
+                fingerprint = hashlib.sha256(
+                    (
+                        f"{bronze_fingerprint}:{selection_fingerprint}:"
+                        f"{_SILVER_SCHEMA_VERSION}:{DATASET_VERSION}"
+                    ).encode("utf-8")
+                ).hexdigest()
+                output_path = _output_path(
+                    self._root,
+                    category=category,
+                    symbol=symbol,
+                    artifact_fingerprint=fingerprint,
+                )
+                previous = files_manifest.get(source_file)
+                if (
+                    isinstance(previous, dict)
+                    and previous.get("file_fingerprint") == fingerprint
+                    and (
+                        (
+                            previous.get("status") == "complete"
+                            and previous.get("output_file")
+                            == output_path.relative_to(self._root).as_posix()
+                            and output_path.is_dir()
+                        )
+                        or previous.get("status") == "complete_empty"
+                    )
+                ) or (
+                    isinstance(previous, dict)
+                    and previous.get("file_fingerprint") == fingerprint
+                    and previous.get("status") == "invalid_schema"
+                ):
+                    files_skipped += 1
+                    continue
+
+                columns = tuple(source_columns)
+                _, missing_columns, duplicate_columns = resolve_columns(columns)
+                if missing_columns or duplicate_columns:
+                    files_processed += 1
+                    files_manifest[source_file] = {
+                        "status": "invalid_schema",
+                        "file_fingerprint": fingerprint,
+                        "bronze_artifact_fingerprint": bronze_fingerprint,
+                        "source_file": source_file,
+                        "category": category,
+                        "symbol": symbol,
+                        "missing_columns": list(missing_columns),
+                        "duplicate_columns": list(duplicate_columns),
+                        "issue_counts": {
+                            "missing_columns": int(bool(missing_columns)),
+                            "duplicate_columns": int(bool(duplicate_columns)),
+                        },
+                        "schema_version": _SILVER_SCHEMA_VERSION,
+                        "dataset_version": DATASET_VERSION,
+                    }
+                    continue
+
                 files_processed += 1
-                files_manifest[source_file] = {
-                    "status": "invalid_schema",
+                pending_by_schema.setdefault(columns, []).append(
+                    SilverBatchFile(
+                        source_file=source_file,
+                        source_columns=columns,
+                        bronze_path=_safe_parquet_path(bronze_root, output_file),
+                        output_path=output_path,
+                    )
+                )
+                metadata_by_file[source_file] = {
                     "file_fingerprint": fingerprint,
                     "bronze_artifact_fingerprint": bronze_fingerprint,
-                    "source_file": source_file,
                     "category": category,
                     "symbol": symbol,
-                    "missing_columns": list(missing_columns),
-                    "duplicate_columns": list(duplicate_columns),
-                    "issue_counts": {
-                        "missing_columns": int(bool(missing_columns)),
-                        "duplicate_columns": int(bool(duplicate_columns)),
-                    },
-                    "schema_version": _SILVER_SCHEMA_VERSION,
-                    "dataset_version": DATASET_VERSION,
                 }
+
+            for batch_files in pending_by_schema.values():
+                logger.info(
+                    "Processing Spark Silver batch: source_files=%d",
+                    len(batch_files),
+                    extra={"source_files": len(batch_files)},
+                )
+                results = process_silver_batch(
+                    self._spark,
+                    batch_files,
+                    symbols=symbols,
+                    start_date=selected_start,
+                    end_date=selected_end,
+                    max_records_per_file=self._batch_size,
+                )
+                for file in batch_files:
+                    result = results[file.source_file]
+                    metadata = metadata_by_file[file.source_file]
+                    rows_processed += result.rows_processed
+                    rows_written += result.rows_written
+                    invalid_rows += result.invalid_rows
+                    duplicate_rows += result.duplicate_rows
+                    file_entry: dict[str, object] = {
+                        "status": "complete"
+                        if result.rows_written
+                        else "complete_empty",
+                        **metadata,
+                        "source_file": file.source_file,
+                        "category": metadata["category"],
+                        "symbol": metadata["symbol"],
+                        "rows_processed": result.rows_processed,
+                        "rows_written": result.rows_written,
+                        "invalid_rows": result.invalid_rows,
+                        "duplicate_rows": result.duplicate_rows,
+                        "issue_counts": result.issue_counts,
+                        "schema_version": _SILVER_SCHEMA_VERSION,
+                        "dataset_version": DATASET_VERSION,
+                    }
+                    if result.rows_written:
+                        file_entry["output_file"] = file.output_path.relative_to(
+                            self._root
+                        ).as_posix()
+                    files_manifest[file.source_file] = file_entry
                 write_json_atomic(manifest_path, manifest)
-                continue
-
-            files_processed += 1
-            cached = frame.persist(StorageLevel.DISK_ONLY)
-            aggregates = [
-                F.count(F.lit(1)).alias("rows_processed"),
-                F.sum(F.col("_invalid").cast("long")).alias("invalid_rows"),
-                F.sum(
-                    F.when(~F.col("_invalid") & (F.col("_duplicate_rank") > 1), 1)
-                    .otherwise(0)
-                ).alias("duplicate_rows"),
-                F.sum(
-                    F.when(~F.col("_invalid") & (F.col("_duplicate_rank") == 1), 1)
-                    .otherwise(0)
-                ).alias("rows_written"),
-                *[
-                    F.sum(F.col(f"_q_{flag}").cast("long")).alias(flag)
-                    for flag in _QUALITY_FLAGS
-                ],
-            ]
-            try:
-                aggregate_row = cached.agg(*aggregates).first()
-                if aggregate_row is None:
-                    raise RuntimeError("Spark aggregation returned no result row")
-                values = aggregate_row.asDict()
-                file_rows_processed = int(values["rows_processed"] or 0)
-                file_invalid = int(values["invalid_rows"] or 0)
-                file_duplicates = int(values["duplicate_rows"] or 0)
-                file_rows_written = int(values["rows_written"] or 0)
-                issue_counts = {
-                    flag: int(values.get(flag) or 0)
-                    for flag in _QUALITY_FLAGS
-                    if int(values.get(flag) or 0) > 0
-                }
-                if file_duplicates:
-                    issue_counts["duplicate_symbol_date"] = file_duplicates
-                output_rows = cached.filter(
-                    ~F.col("_invalid") & (F.col("_duplicate_rank") == 1)
-                ).select(*_SILVER_COLUMNS)
-                if file_rows_written:
-                    output_path.parent.mkdir(parents=True, exist_ok=True)
-                    temporary_path = output_path.with_name(
-                        f".{output_path.name}.tmp-{uuid4().hex}"
-                    )
-                    try:
-                        output_rows.write.mode("errorifexists").option(
-                            "maxRecordsPerFile", self._batch_size
-                        ).parquet(str(temporary_path))
-                        if output_path.exists():
-                            shutil.rmtree(output_path)
-                        temporary_path.replace(output_path)
-                    except BaseException:
-                        if temporary_path.exists():
-                            shutil.rmtree(temporary_path)
-                        raise
-            finally:
-                cached.unpersist()
-
-            rows_processed += file_rows_processed
-            invalid_rows += file_invalid
-            duplicate_rows += file_duplicates
-            rows_written += file_rows_written
-            file_entry: dict[str, object] = {
-                "status": "complete" if file_rows_written else "complete_empty",
-                "file_fingerprint": fingerprint,
-                "bronze_artifact_fingerprint": bronze_fingerprint,
-                "source_file": source_file,
-                "category": category,
-                "symbol": symbol,
-                "rows_processed": file_rows_processed,
-                "rows_written": file_rows_written,
-                "invalid_rows": file_invalid,
-                "duplicate_rows": file_duplicates,
-                "issue_counts": dict(sorted(issue_counts.items())),
-                "schema_version": _SILVER_SCHEMA_VERSION,
-                "dataset_version": DATASET_VERSION,
-            }
-            if file_rows_written:
-                file_entry["output_file"] = output_path.relative_to(
-                    self._root
-                ).as_posix()
-            files_manifest[source_file] = file_entry
-            write_json_atomic(manifest_path, manifest)
+            if not pending_by_schema:
+                write_json_atomic(manifest_path, manifest)
 
         quality_summary = _quality_summary(files_manifest)
         manifest["quality_summary"] = quality_summary
