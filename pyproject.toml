@@ -24,6 +24,14 @@ dev = [
     "psycopg[binary]==3.3.9",
     "pytest==9.2.0",
     "ruff==0.17.6",
+    "httpx==0.28.1",
+]
+api = [
+    "alembic==1.16.1",
+    "fastapi==0.115.12",
+    "psycopg[binary]==3.3.9",
+    "sqlalchemy==2.0.41",
+    "uvicorn==0.34.3",
 ]
 spark = [
     "pyspark==4.3.0",

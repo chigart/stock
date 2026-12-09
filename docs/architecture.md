@@ -65,7 +65,9 @@ query is reported without stopping unrelated queries. Airflow is included in
 the default local development stack and orchestrates the complete historical
 batch and continuous streaming workflows. Its DAGs invoke the existing
 ingestion and processing components; standalone CLI stages remain available
-for debugging. A backend API and frontend are not implemented.
+for debugging. The local FastAPI backend serves persisted historical
+simulations; the frontend is not implemented. See the [API guide](api.md) for
+its architecture and operations.
 
 The current streaming path is:
 
@@ -139,8 +141,11 @@ use.
 
 The standalone `stock_market_platform.simulator` package consumes verified
 Gold `game_daily_bars` Parquet exports. It replays observed sessions without
-future-bar access and maintains in-memory order and portfolio state; it has no
-backend, database, or frontend dependency.
+future-bar access and maintains in-memory order and portfolio state. The local
+FastAPI backend reuses this engine, stores operational accounts and simulation
+commands/results in PostgreSQL, and reconstructs sessions through deterministic
+command replay. It pins the Gold manifest version for recovery; ClickHouse
+remains dedicated to analytical market data. The frontend is not implemented.
 
 ## Historical batch data flow
 

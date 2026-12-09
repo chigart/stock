@@ -1,0 +1,278 @@
+from datetime import date
+from decimal import Decimal
+
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.engine import Engine
+from sqlalchemy.pool import StaticPool
+
+from stock_market_platform.api.app import create_app
+from stock_market_platform.api.config import ApiSettings
+from stock_market_platform.api.database import create_session_factory
+from stock_market_platform.api.models import Base
+from tests.unit.simulator.conftest import make_bar, write_gold
+
+
+def _client(
+    tmp_path, *, with_dataset: bool = False
+) -> tuple[TestClient, Engine, FastAPI]:
+    database_engine = create_engine(
+        "sqlite+pysqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(database_engine)
+    factory = create_session_factory(database_engine)
+    if with_dataset:
+        write_gold(
+            tmp_path,
+            [
+                make_bar("key-a", date(2020, 1, 2), open_price="10", close="10"),
+                make_bar("key-a", date(2020, 1, 3), open_price="12", close="12"),
+                make_bar("key-a", date(2020, 1, 6), open_price="9", close="9"),
+            ],
+        )
+    settings = ApiSettings(
+        postgres_host="localhost",
+        postgres_port=5432,
+        postgres_database="test",
+        postgres_user="test",
+        postgres_password="test",
+        data_lake_root=tmp_path,
+    )
+    app = create_app(settings, factory)
+    return TestClient(app), database_engine, app
+
+
+def _register_and_login(client: TestClient, email: str) -> str:
+    registered = client.post(
+        "/api/v1/auth/register",
+        json={"email": email, "password": "a-long-test-password"},
+    )
+    assert registered.status_code == 201
+    response = client.post(
+        "/api/v1/auth/login",
+        json={"email": email, "password": "a-long-test-password"},
+    )
+    assert response.status_code == 200
+    return response.json()["access_token"]
+
+
+def test_opaque_token_logout_and_portfolio_ownership(tmp_path) -> None:
+    client, database_engine, _ = _client(tmp_path)
+    try:
+        with client:
+            invalid_registration = client.post(
+                "/api/v1/auth/register",
+                json={"email": "invalid@example.test", "password": "short"},
+            )
+            assert invalid_registration.status_code == 422
+            assert (
+                invalid_registration.json()["error"]["code"] == "validation_error"
+            )
+            missing_route = client.get("/route-does-not-exist")
+            assert missing_route.status_code == 404
+            assert missing_route.json()["error"]["code"] == "request_error"
+
+            owner_token = _register_and_login(client, "Owner@Example.test")
+            other_token = _register_and_login(client, "other@example.test")
+            owner_headers = {"Authorization": f"Bearer {owner_token}"}
+            other_headers = {"Authorization": f"Bearer {other_token}"}
+
+            portfolio = client.post(
+                "/api/v1/portfolios",
+                headers=owner_headers,
+                json={"name": "Primary", "starting_cash": "25000.00"},
+            )
+            assert portfolio.status_code == 201
+            portfolio_id = portfolio.json()["id"]
+            assert Decimal(portfolio.json()["equity"]) == Decimal("25000.00")
+
+            updated = client.patch(
+                f"/api/v1/portfolios/{portfolio_id}",
+                headers=owner_headers,
+                json={"name": "Renamed", "starting_cash": "30000"},
+            )
+            assert updated.status_code == 200
+            assert updated.json()["name"] == "Renamed"
+            assert Decimal(updated.json()["starting_cash"]) == Decimal("30000")
+
+            denied = client.get(
+                f"/api/v1/portfolios/{portfolio_id}",
+                headers=other_headers,
+            )
+            assert denied.status_code == 404
+            assert denied.json()["error"]["code"] == "not_found"
+
+            deleted = client.delete(
+                f"/api/v1/portfolios/{portfolio_id}",
+                headers=owner_headers,
+            )
+            assert deleted.status_code == 204
+            assert client.get(
+                f"/api/v1/portfolios/{portfolio_id}",
+                headers=owner_headers,
+            ).status_code == 404
+
+            logged_out = client.post("/api/v1/auth/logout", headers=owner_headers)
+            assert logged_out.status_code == 204
+            assert client.get("/api/v1/auth/me", headers=owner_headers).status_code == 401
+    finally:
+        database_engine.dispose()
+
+
+def test_simulation_events_rebuild_and_order_idempotency(tmp_path) -> None:
+    client, database_engine, app = _client(tmp_path, with_dataset=True)
+    try:
+        with client:
+            token = _register_and_login(client, "trader@example.test")
+            headers = {"Authorization": f"Bearer {token}"}
+            portfolio_response = client.post(
+                "/api/v1/portfolios",
+                headers=headers,
+                json={"name": "Replay", "starting_cash": "1000"},
+            )
+            portfolio_id = portfolio_response.json()["id"]
+            created = client.post(
+                "/api/v1/sessions",
+                headers=headers,
+                json={
+                    "portfolio_id": portfolio_id,
+                    "start_date": "2020-01-02",
+                    "end_date": "2020-01-06",
+                    "instrument_keys": ["key-a"],
+                },
+            )
+            assert created.status_code == 201, created.text
+            session_id = created.json()["id"]
+            assert created.json()["dataset_version"]
+
+            configured = client.post(
+                f"/api/v1/sessions/{session_id}/configure",
+                headers=headers,
+                json={
+                    "start_date": "2020-01-02",
+                    "end_date": "2020-01-06",
+                    "instrument_keys": ["key-a"],
+                    "transaction_fee": "1.25",
+                },
+            )
+            assert configured.status_code == 200, configured.text
+            assert configured.json()["config"]["transaction_fee"] == "1.25"
+
+            started = client.post(
+                f"/api/v1/sessions/{session_id}/start", headers=headers
+            )
+            assert started.status_code == 200, started.text
+            order_body = {
+                "instrument_key": "key-a",
+                "side": "buy",
+                "order_type": "market",
+                "quantity": 2,
+            }
+            order_headers = {**headers, "Idempotency-Key": "order-once"}
+            first_order = client.post(
+                f"/api/v1/sessions/{session_id}/orders",
+                headers=order_headers,
+                json=order_body,
+            )
+            repeated_order = client.post(
+                f"/api/v1/sessions/{session_id}/orders",
+                headers=order_headers,
+                json=order_body,
+            )
+            assert first_order.status_code == 201, first_order.text
+            assert repeated_order.status_code == 201
+            assert repeated_order.json()["id"] == first_order.json()["id"]
+            assert client.get(
+                f"/api/v1/sessions/{session_id}/orders",
+                headers=headers,
+            ).json()["total"] == 1
+
+            conflict = client.post(
+                f"/api/v1/sessions/{session_id}/orders",
+                headers=order_headers,
+                json={**order_body, "quantity": 3},
+            )
+            assert conflict.status_code == 409
+            assert conflict.json()["error"]["code"] == "idempotency_conflict"
+
+            advanced = client.post(
+                f"/api/v1/sessions/{session_id}/advance", headers=headers
+            )
+            assert advanced.status_code == 200, advanced.text
+            assert advanced.json()["result"]["executions"][0]["quantity"] == 2
+            recovered = client.get(
+                f"/api/v1/sessions/{session_id}", headers=headers
+            )
+            assert recovered.status_code == 200, recovered.text
+            assert recovered.json()["current_date"] == "2020-01-02"
+            assert recovered.json()["positions"][0]["quantity"] == 2
+            assert Decimal(recovered.json()["latest_snapshot"]["cash"]) == Decimal(
+                "978.75"
+            )
+            assert Decimal(
+                recovered.json()["current_market_data"]["key-a"]["close"]
+            ) == Decimal("10")
+
+            restarted_app = create_app(
+                app.state.settings,
+                app.state.session_factory,
+            )
+            with TestClient(restarted_app) as restarted_client:
+                recovered_after_restart = restarted_client.get(
+                    f"/api/v1/sessions/{session_id}",
+                    headers=headers,
+                )
+                assert recovered_after_restart.status_code == 200
+                assert (
+                    recovered_after_restart.json()["current_date"] == "2020-01-02"
+                )
+                assert recovered_after_restart.json()["positions"][0]["quantity"] == 2
+
+            snapshots = client.get(
+                f"/api/v1/sessions/{session_id}/snapshots?limit=1",
+                headers=headers,
+            )
+            assert snapshots.status_code == 200
+            assert snapshots.json()["total"] == 1
+            assert Decimal(snapshots.json()["items"][0]["equity"]) == Decimal(
+                "998.75"
+            )
+    finally:
+        database_engine.dispose()
+
+
+def test_pinned_gold_manifest_change_makes_session_unavailable(tmp_path) -> None:
+    client, database_engine, _ = _client(tmp_path, with_dataset=True)
+    try:
+        with client:
+            token = _register_and_login(client, "versioned@example.test")
+            headers = {"Authorization": f"Bearer {token}"}
+            portfolio = client.post(
+                "/api/v1/portfolios",
+                headers=headers,
+                json={"name": "Versioned", "starting_cash": "1000"},
+            )
+            created = client.post(
+                "/api/v1/sessions",
+                headers=headers,
+                json={
+                    "portfolio_id": portfolio.json()["id"],
+                    "start_date": "2020-01-02",
+                    "end_date": "2020-01-06",
+                    "instrument_keys": ["key-a"],
+                },
+            )
+            assert created.status_code == 201, created.text
+            manifest = tmp_path / "manifest.json"
+            manifest.write_bytes(manifest.read_bytes() + b"\n")
+            unavailable = client.get(
+                f"/api/v1/sessions/{created.json()['id']}",
+                headers=headers,
+            )
+            assert unavailable.status_code == 503
+            assert unavailable.json()["error"]["code"] == "simulation_unavailable"
+    finally:
+        database_engine.dispose()

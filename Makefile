@@ -2,7 +2,7 @@
 
 KAFKA_COMPOSE := PROJECT_ROOT_HOST=$(CURDIR) AIRFLOW_UID=$(shell id -u) docker compose --env-file .env -f infrastructure/docker-compose.yml
 
-.PHONY: help up down status logs logs-kafka logs-clickhouse logs-postgres logs-airflow reset validate \
+.PHONY: help up down status logs logs-kafka logs-clickhouse logs-postgres logs-airflow logs-api reset validate \
 	kafka-topics-init kafka-topics-list kafka-topics-describe kafka-produce \
 	kafka-consume ingest-alpaca ingest-alpaca-test ingest-alpaca-dry-run \
 	clickhouse-init stream-start stream-status stream-stop test-unit test-integration \
@@ -37,6 +37,9 @@ logs-postgres: ## Show PostgreSQL logs
 
 logs-airflow: ## Show Airflow logs
 	@./scripts/logs.sh airflow
+
+logs-api: ## Show simulation API logs
+	@./scripts/logs.sh api
 
 reset: ## Destructively remove infrastructure data after confirmation
 	@./scripts/reset.sh

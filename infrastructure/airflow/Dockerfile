@@ -7,17 +7,14 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 USER airflow
-COPY --chown=airflow:root dags/ /opt/airflow/dags/
 RUN pip install --no-cache-dir \
     --constraint "https://raw.githubusercontent.com/apache/airflow/constraints-3.4.0/constraints-3.11.txt" \
-    "apache-airflow==3.4.0" \
     "apache-airflow-providers-apache-spark==6.3.4" \
     "apache-airflow-providers-fab==3.10.2" \
     "apache-airflow-providers-standard==1.21.0" \
     "python-dotenv==1.2.4"
 
 RUN pip install --no-cache-dir \
-    "apache-airflow==3.4.0" \
     "clickhouse-connect==1.13.0" \
     "pyarrow==26.0.1" \
     "pyspark==4.3.0" \
@@ -25,3 +22,5 @@ RUN pip install --no-cache-dir \
     "alpaca-py==0.45.0" \
     "pydantic==2.14.4" \
     "prometheus-client==0.24.1"
+
+COPY --chown=airflow:root dags/ /opt/airflow/dags/

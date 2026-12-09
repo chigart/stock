@@ -5,7 +5,8 @@ provides a Docker Compose infrastructure foundation with Kafka, ClickHouse,
 and PostgreSQL, plus a Python CLI for synthetic event production, Kafka
 consumption, Alpaca market-data ingestion, and Spark streaming and batch
 processing. Optional local Airflow orchestration runs the historical batch
-pipeline. Backend APIs and frontend services are future work. See the
+pipeline. A local backend API serves persisted historical simulations; the
+frontend remains future work. See the
 [stream-processing guides](docs/stream-processing/architecture.md) for
 pipeline behavior, event contracts, data quality, event time, and operations.
 
@@ -17,7 +18,7 @@ pipeline behavior, event contracts, data quality, event time, and operations.
 - Python 3.11 or newer and pip.
 - Java 17, 21, or 25 when running the optional Spark setup.
 
-The Compose services have a combined configured memory ceiling of 3 GiB.
+The base Compose services have a combined configured memory ceiling of 3.5 GiB.
 
 ## Installation and environment setup
 
@@ -41,8 +42,8 @@ make validate
 
 ## Starting and checking infrastructure
 
-The default local stack includes Kafka, ClickHouse, PostgreSQL, Airflow, and
-the host Spark Standalone worker. Before the first start, create `.env` from
+The default local stack includes Kafka, ClickHouse, PostgreSQL, the simulation
+API, Airflow, and the host Spark Standalone worker. Before the first start, create `.env` from
 `.env.example`, configure the Airflow secrets, and run `make spark-setup` for
 the host Spark environment. See the [infrastructure guide](docs/infrastructure.md)
 for setup details.
@@ -67,6 +68,7 @@ are running:
 | Interface | URL | Availability |
 |---|---|---|
 | Airflow | [http://localhost:8080](http://localhost:8080) | After `make up`; use the Airflow credentials in `.env`. |
+| Simulation API | [http://localhost:8000/docs](http://localhost:8000/docs) | After `make up`; local OpenAPI UI. `API_PORT` sets the host port. |
 | Spark application UI | [http://localhost:4040](http://localhost:4040) | While a Spark task is running locally or in Airflow. `SPARK_UI_PORT` sets the fixed port (default `4040`); the task fails to bind if that port is occupied. |
 | Spark Standalone master | [http://localhost:8081](http://localhost:8081) | After `make up` or `make spark-standalone-start`. |
 | Spark Standalone worker | [http://localhost:8082](http://localhost:8082) | While the local Spark Standalone worker is running. |
@@ -98,6 +100,7 @@ make logs-kafka
 make logs-clickhouse
 make logs-postgres
 make logs-airflow
+make logs-api
 ```
 
 To follow logs continuously, use the scripts directly:
@@ -117,6 +120,16 @@ python3 -m venv .venv
 . .venv/bin/activate
 python -m pip install -e ".[dev]"
 ```
+
+Install the API dependencies as well when running or testing the backend:
+
+```bash
+python -m pip install -e ".[api,dev]"
+```
+
+The API is started by the default Compose stack. Its architecture, endpoints,
+authentication, database migrations, and local development workflow are
+documented in the [simulation API guide](docs/api.md).
 
 Alpaca credentials and feed settings are optional for unrelated commands.
 Follow the [Alpaca ingestion workflow](#alpaca-ingestion-workflow) after

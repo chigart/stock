@@ -1,0 +1,338 @@
+"""Historical dataset and simulation lifecycle routes."""
+
+from decimal import Decimal
+from typing import Any, Literal
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, Query, Request, status
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from stock_market_platform.api.common import (
+    api_error,
+    owned_portfolio,
+    owned_session,
+    rebuild_engine,
+)
+from stock_market_platform.api.config import ApiSettings
+from stock_market_platform.api.database import get_db
+from stock_market_platform.api.models import (
+    Portfolio,
+    SessionEvent,
+    SimulationSession,
+    User,
+)
+from stock_market_platform.api.schemas import (
+    DatasetInspectionResponse,
+    LifecycleResponse,
+    PageResponse,
+    SessionConfigure,
+    SessionCreate,
+    SessionResponse,
+)
+from stock_market_platform.api.security import get_current_user
+from stock_market_platform.api.service import (
+    append_event,
+    inspect_dataset,
+    persist_engine_state,
+    session_summary,
+)
+from stock_market_platform.simulator.dataset import load_gold_market_data
+from stock_market_platform.simulator.engine import (
+    HistoricalSimulation,
+    SimulationStateError,
+)
+from stock_market_platform.simulator.models import SimulationConfig
+
+router = APIRouter(prefix="/api/v1", tags=["sessions"])
+
+
+def _validated_config(
+    body: SessionCreate | SessionConfigure,
+    settings: ApiSettings,
+    starting_cash: Decimal,
+    dataset_path: str | None,
+) -> tuple[SimulationConfig, str, str, HistoricalSimulation]:
+    inspection, dataset_version = inspect_dataset(
+        settings.data_lake_root, dataset_path
+    )
+    config = SimulationConfig(
+        start_date=body.start_date,
+        end_date=body.end_date,
+        instrument_keys=body.instrument_keys,
+        starting_cash=starting_cash,
+        transaction_fee=body.transaction_fee,
+        slippage_bps=body.slippage_bps,
+        maximum_order_quantity=body.maximum_order_quantity,
+        benchmark_instrument_key=body.benchmark_instrument_key,
+    )
+    coverages = {
+        coverage.instrument.instrument_key: coverage
+        for coverage in inspection.instruments
+    }
+    required_keys = config.instrument_keys
+    if config.benchmark_instrument_key is not None:
+        required_keys = (*required_keys, config.benchmark_instrument_key)
+    for key in required_keys:
+        coverage = coverages.get(key)
+        if (
+            coverage is None
+            or coverage.last_date < config.start_date
+            or coverage.first_date > config.end_date
+        ):
+            raise ValueError(f"Instrument {key} has no bars in the requested range")
+    market_data = load_gold_market_data(
+        settings.data_lake_root,
+        dataset_path=inspection.dataset_path,
+        instrument_keys=tuple(dict.fromkeys(required_keys)),
+        start_date=config.start_date,
+        end_date=config.end_date,
+    )
+    return (
+        config,
+        dataset_version,
+        inspection.dataset_path,
+        HistoricalSimulation(config, market_data),
+    )
+
+
+@router.get(
+    "/datasets/inspect",
+    response_model=DatasetInspectionResponse,
+    tags=["datasets"],
+    dependencies=[Depends(get_current_user)],
+)
+def dataset_inspection(
+    request: Request,
+    dataset_path: str | None = Query(default=None, min_length=1, max_length=1024),
+) -> DatasetInspectionResponse:
+    try:
+        inspection, version = inspect_dataset(
+            request.app.state.settings.data_lake_root,
+            dataset_path,
+        )
+    except (OSError, ValueError) as error:
+        raise api_error("invalid_dataset", str(error), 422) from error
+    return DatasetInspectionResponse(
+        inspection=inspection,
+        dataset_version=version,
+    )
+
+
+@router.post(
+    "/sessions",
+    response_model=SessionResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_session(
+    body: SessionCreate,
+    request: Request,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    portfolio = owned_portfolio(db, body.portfolio_id, user.id)
+    try:
+        config, dataset_version, canonical_dataset_path, engine = _validated_config(
+            body,
+            request.app.state.settings,
+            portfolio.starting_cash,
+            body.dataset_path,
+        )
+    except (OSError, ValueError) as error:
+        raise api_error("invalid_simulation", str(error), 422) from error
+    portfolio = owned_portfolio(db, portfolio.id, user.id, lock=True)
+    if portfolio.starting_cash != config.starting_cash:
+        raise api_error(
+            "portfolio_changed",
+            "Portfolio starting cash changed; retry session creation",
+            409,
+        )
+    simulation = SimulationSession(
+        portfolio_id=portfolio.id,
+        dataset_path=canonical_dataset_path,
+        dataset_version=dataset_version,
+        config=config.model_dump(mode="json"),
+    )
+    db.add(simulation)
+    db.commit()
+    db.refresh(simulation)
+    return session_summary(simulation, engine)
+
+
+@router.get("/sessions", response_model=PageResponse[SessionResponse])
+def list_sessions(
+    request: Request,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+    limit: int = Query(default=50, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    session_status: str | None = Query(
+        default=None,
+        pattern="^(created|running|paused|finished)$",
+        alias="status",
+    ),
+    sort_order: Literal["asc", "desc"] = "desc",
+) -> PageResponse[SessionResponse]:
+    predicate = Portfolio.user_id == user.id
+    session_predicate = SimulationSession.status == session_status if session_status else None
+    if session_predicate is not None:
+        predicate = predicate & session_predicate
+    total = int(
+        db.scalar(
+            select(func.count())
+            .select_from(SimulationSession)
+            .join(Portfolio)
+            .where(predicate)
+        )
+        or 0
+    )
+    rows = list(
+        db.scalars(
+            select(SimulationSession)
+            .join(Portfolio)
+            .where(predicate)
+            .order_by(
+                SimulationSession.created_at.desc()
+                if sort_order == "desc"
+                else SimulationSession.created_at.asc()
+            )
+            .offset(offset)
+            .limit(limit)
+        )
+    )
+    return PageResponse[SessionResponse](
+        items=[
+            SessionResponse.model_validate(
+                session_summary(
+                    row, rebuild_engine(db, row, request.app.state.settings)
+                )
+            )
+            for row in rows
+        ],
+        limit=limit,
+        offset=offset,
+        total=total,
+    )
+
+
+@router.get("/sessions/{session_id}", response_model=SessionResponse)
+def get_session(
+    session_id: UUID,
+    request: Request,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    simulation = owned_session(db, session_id, user.id)
+    engine = rebuild_engine(db, simulation, request.app.state.settings)
+    return session_summary(simulation, engine)
+
+
+@router.post("/sessions/{session_id}/configure", response_model=SessionResponse)
+def configure_session(
+    session_id: UUID,
+    body: SessionConfigure,
+    request: Request,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    simulation = owned_session(db, session_id, user.id, lock=True)
+    if simulation.status != "created" or db.scalar(
+        select(SessionEvent.id)
+        .where(SessionEvent.session_id == simulation.id)
+        .limit(1)
+    ):
+        raise api_error(
+            "invalid_state", "Only an unstarted session can be configured", 409
+        )
+    portfolio = owned_portfolio(db, simulation.portfolio_id, user.id)
+    try:
+        config, dataset_version, _, engine = _validated_config(
+            body,
+            request.app.state.settings,
+            portfolio.starting_cash,
+            simulation.dataset_path,
+        )
+    except (OSError, ValueError) as error:
+        raise api_error("invalid_simulation", str(error), 422) from error
+    if dataset_version != simulation.dataset_version:
+        raise api_error(
+            "dataset_version_changed",
+            "The dataset manifest changed; create a new simulation session",
+            409,
+        )
+    simulation.config = config.model_dump(mode="json")
+    simulation.version += 1
+    db.commit()
+    return session_summary(simulation, engine)
+
+
+def _lifecycle(
+    operation: str,
+    session_id: UUID,
+    request: Request,
+    user: User,
+    db: Session,
+) -> dict[str, Any]:
+    simulation = owned_session(db, session_id, user.id, lock=True)
+    engine = rebuild_engine(db, simulation, request.app.state.settings)
+    try:
+        result = getattr(engine, operation)()
+    except SimulationStateError as error:
+        raise api_error("invalid_state", str(error), 409) from error
+    append_event(db, simulation, operation)
+    persist_engine_state(db, simulation, engine)
+    db.commit()
+    response: dict[str, Any] = {"session": session_summary(simulation, engine)}
+    if operation == "advance":
+        response["result"] = result.model_dump(mode="json")
+    return response
+
+
+@router.post("/sessions/{session_id}/start", response_model=LifecycleResponse)
+def start_session(
+    session_id: UUID,
+    request: Request,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    return _lifecycle("start", session_id, request, user, db)
+
+
+@router.post("/sessions/{session_id}/pause", response_model=LifecycleResponse)
+def pause_session(
+    session_id: UUID,
+    request: Request,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    return _lifecycle("pause", session_id, request, user, db)
+
+
+@router.post("/sessions/{session_id}/resume", response_model=LifecycleResponse)
+def resume_session(
+    session_id: UUID,
+    request: Request,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    return _lifecycle("resume", session_id, request, user, db)
+
+
+@router.post("/sessions/{session_id}/advance", response_model=LifecycleResponse)
+def advance_session(
+    session_id: UUID,
+    request: Request,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    return _lifecycle("advance", session_id, request, user, db)
+
+
+@router.post("/sessions/{session_id}/finish", response_model=LifecycleResponse)
+def finish_session(
+    session_id: UUID,
+    request: Request,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    return _lifecycle("finish", session_id, request, user, db)

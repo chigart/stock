@@ -27,6 +27,7 @@ ports allow local host tools and tests to connect:
 | Kafka | `KAFKA_HOST_PORT` (default `9092`) | `9094` | External Kafka listener |
 | ClickHouse | `CLICKHOUSE_HTTP_PORT` (`8123`), `CLICKHOUSE_NATIVE_PORT` (`9000`) | `8123`, `9000` | HTTP and native clients |
 | PostgreSQL | `POSTGRES_PORT` (`5432`) | `5432` | PostgreSQL client connections |
+| Simulation API | `API_PORT` (`8000`) | `8000` | Local FastAPI/OpenAPI service |
 | Airflow API server | `AIRFLOW_API_PORT` (`8080`) | `8080` | Local Airflow UI and API |
 
 Within Compose, use `kafka:9092` for Kafka's internal listener,
@@ -60,6 +61,7 @@ never commit it or put real credentials in documentation.
 | `POSTGRES_DATABASE` | Application database |
 | `POSTGRES_USER`, `POSTGRES_PASSWORD` | Bootstrap superuser used during initialization |
 | `POSTGRES_APP_USER`, `POSTGRES_APP_PASSWORD` | Non-superuser application/test account |
+| `API_PORT`, `API_TOKEN_TTL_SECONDS` | Local simulation API host port and bearer-token lifetime |
 | `AIRFLOW_DB_NAME`, `AIRFLOW_DB_USER`, `AIRFLOW_DB_PASSWORD` | Dedicated Airflow metadata database and non-superuser role |
 | `AIRFLOW_FERNET_KEY`, `AIRFLOW_API_JWT_SECRET` | Airflow metadata encryption and API authentication secret |
 | `AIRFLOW_ADMIN_USER`, `AIRFLOW_ADMIN_PASSWORD`, `AIRFLOW_ADMIN_EMAIL` | Local Airflow administrator |
@@ -93,6 +95,7 @@ names:
 | ClickHouse HTTP | `localhost:8123` | `clickhouse:8123` |
 | ClickHouse native | `localhost:9000` | `clickhouse:9000` |
 | PostgreSQL | `localhost:5432` | `postgres:5432` |
+| Simulation API | `localhost:8000` | `api:8000` |
 
 Stop the containers without deleting their persistent data:
 
@@ -147,12 +150,14 @@ checks succeed:
 - ClickHouse authenticates as the application user and executes `SELECT 1`.
 - PostgreSQL verifies database readiness and executes `SELECT 1` as the
   application role.
+- The simulation API checks PostgreSQL readiness; container startup applies
+  Alembic migrations before launching FastAPI.
 - Airflow checks the API server, scheduler, DAG processor, and triggerer.
 
 Kafka has a 1 GiB memory limit and a fixed 512 MiB JVM heap. ClickHouse has a
 1.5 GiB container limit, a 1.2 GB global server allocation limit, and an
-800 MB default per-query limit. PostgreSQL has a 512 MiB memory limit. The
-combined configured container ceiling is 3 GiB.
+800 MB default per-query limit. PostgreSQL and the simulation API each have a
+512 MiB memory limit. The combined configured container ceiling is 3.5 GiB.
 
 ## Integration tests
 
