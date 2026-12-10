@@ -28,6 +28,7 @@ ports allow local host tools and tests to connect:
 | ClickHouse | `CLICKHOUSE_HTTP_PORT` (`8123`), `CLICKHOUSE_NATIVE_PORT` (`9000`) | `8123`, `9000` | HTTP and native clients |
 | PostgreSQL | `POSTGRES_PORT` (`5432`) | `5432` | PostgreSQL client connections |
 | Simulation API | `API_PORT` (`8000`) | `8000` | Local FastAPI/OpenAPI service |
+| Dashboard API | `DASHBOARD_API_PORT` (`8001`) | `8000` | Local-only data-engineering dashboard backend |
 | Airflow API server | `AIRFLOW_API_PORT` (`8080`) | `8080` | Local Airflow UI and API |
 
 Within Compose, use `kafka:9092` for Kafka's internal listener,
@@ -57,11 +58,13 @@ never commit it or put real credentials in documentation.
 | `CLICKHOUSE_DATABASE` | ClickHouse analytics database (`market_data`) |
 | `CLICKHOUSE_USER`, `CLICKHOUSE_PASSWORD` | Bootstrap account used during server initialization |
 | `CLICKHOUSE_APP_USER`, `CLICKHOUSE_APP_PASSWORD` | Restricted application/test account |
+| `CLICKHOUSE_DASHBOARD_USER`, `CLICKHOUSE_DASHBOARD_PASSWORD` | Dedicated dashboard account granted `SELECT` only |
 | `POSTGRES_HOST`, `POSTGRES_PORT` | Host connection settings |
 | `POSTGRES_DATABASE` | Application database |
 | `POSTGRES_USER`, `POSTGRES_PASSWORD` | Bootstrap superuser used during initialization |
 | `POSTGRES_APP_USER`, `POSTGRES_APP_PASSWORD` | Non-superuser application/test account |
 | `API_PORT`, `API_TOKEN_TTL_SECONDS` | Local simulation API host port and bearer-token lifetime |
+| `DASHBOARD_API_PORT`, `DASHBOARD_REQUEST_TIMEOUT_SECONDS`, `DASHBOARD_MAX_MARKET_EVENTS`, `DASHBOARD_MAX_RAW_EVENTS` | Local dashboard API port, integration timeout, and bounded event sample sizes |
 | `AIRFLOW_DB_NAME`, `AIRFLOW_DB_USER`, `AIRFLOW_DB_PASSWORD` | Dedicated Airflow metadata database and non-superuser role |
 | `AIRFLOW_FERNET_KEY`, `AIRFLOW_API_JWT_SECRET` | Airflow metadata encryption and API authentication secret |
 | `AIRFLOW_ADMIN_USER`, `AIRFLOW_ADMIN_PASSWORD`, `AIRFLOW_ADMIN_EMAIL` | Local Airflow administrator |
@@ -195,7 +198,9 @@ behavior.
 The standalone Spark streaming CLI runs as a local host process; the
 `market_streaming_pipeline` DAG runs Spark in local mode inside the Airflow
 scheduler container so its Kafka and ClickHouse clients use the Compose
-network. The host Spark Standalone worker is used by the historical batch DAG.
+network. The Airflow image includes Java's CA trust store because Spark resolves
+its Kafka connector over TLS through Ivy. The host Spark Standalone worker is
+used by the historical batch DAG.
 Install the optional Spark dependency with
 `python -m pip install -e ".[spark]"` and use Java 17, 21, or 25. The default
 `SPARK_MASTER=local[2]` limits local worker threads, the 4 GiB driver heap is

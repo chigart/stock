@@ -71,6 +71,15 @@ market-history endpoint returns bars only through the persisted simulation
 clock, using the session's pinned Gold manifest. See the [API guide](api.md)
 for its architecture and operations.
 
+The separate local Data Engineering Dashboard has its own React + TypeScript
+frontend and lightweight FastAPI service. It reads metrics, Airflow execution
+state, bounded raw Alpaca test events, and processed ClickHouse events; its
+ClickHouse account is read-only. Dashboard operations are allowlisted Airflow
+DAG triggers/cancellation, and its API/UI ports bind to localhost. Live and
+FAKEPACA test ingestion are both available regardless of market hours; the UI
+shows Alpaca's reported market-open status and labels test events as simulated
+and raw-only.
+
 The current streaming path is:
 
 ```text

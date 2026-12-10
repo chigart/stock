@@ -73,6 +73,26 @@ services:
       retries: 10
       start_period: 30s
 
+  clickhouse-dashboard-user-init:
+    image: clickhouse/clickhouse-server:26.10.3.7
+    environment:
+      CLICKHOUSE_HOST: clickhouse
+      CLICKHOUSE_DB: ${CLICKHOUSE_DATABASE:?CLICKHOUSE_DATABASE is required}
+      CLICKHOUSE_USER: ${CLICKHOUSE_USER:?CLICKHOUSE_USER is required}
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?CLICKHOUSE_PASSWORD is required}
+      CLICKHOUSE_DASHBOARD_USER: ${CLICKHOUSE_DASHBOARD_USER:?CLICKHOUSE_DASHBOARD_USER is required}
+      CLICKHOUSE_DASHBOARD_PASSWORD: ${CLICKHOUSE_DASHBOARD_PASSWORD:?CLICKHOUSE_DASHBOARD_PASSWORD is required}
+    volumes:
+      - ./clickhouse/dashboard-user-init.sh:/scripts/dashboard-user-init.sh:ro
+    networks:
+      - infrastructure
+    depends_on:
+      clickhouse:
+        condition: service_healthy
+    command: ["/bin/bash", "/scripts/dashboard-user-init.sh"]
+    restart: "no"
+    mem_limit: 128m
+
   postgres:
     image: postgres:18.7
     environment:
@@ -141,6 +161,53 @@ services:
       retries: 5
       start_period: 30s
 
+  dashboard-api:
+    build:
+      context: ..
+      dockerfile: infrastructure/api/Dockerfile
+    command:
+      ["uvicorn", "stock_market_platform.dashboard_api.app:app", "--host", "0.0.0.0", "--port", "8000"]
+    environment:
+      DASHBOARD_PROMETHEUS_URL: http://prometheus:9090
+      DASHBOARD_AIRFLOW_URL: http://airflow-api-server:8080
+      DASHBOARD_REQUEST_TIMEOUT_SECONDS: ${DASHBOARD_REQUEST_TIMEOUT_SECONDS:-3}
+      DASHBOARD_MAX_MARKET_EVENTS: ${DASHBOARD_MAX_MARKET_EVENTS:-100}
+      DASHBOARD_MAX_RAW_EVENTS: ${DASHBOARD_MAX_RAW_EVENTS:-50}
+      AIRFLOW_ADMIN_USER: ${AIRFLOW_ADMIN_USER:-}
+      AIRFLOW_ADMIN_PASSWORD: ${AIRFLOW_ADMIN_PASSWORD:-}
+      CLICKHOUSE_HOST: clickhouse
+      CLICKHOUSE_HTTP_PORT: "8123"
+      CLICKHOUSE_DATABASE: ${CLICKHOUSE_DATABASE:?CLICKHOUSE_DATABASE is required}
+      CLICKHOUSE_DASHBOARD_USER: ${CLICKHOUSE_DASHBOARD_USER:?CLICKHOUSE_DASHBOARD_USER is required}
+      CLICKHOUSE_DASHBOARD_PASSWORD: ${CLICKHOUSE_DASHBOARD_PASSWORD:?CLICKHOUSE_DASHBOARD_PASSWORD is required}
+      KAFKA_INTERNAL_BOOTSTRAP_SERVERS: kafka:9092
+      ALPACA_API_KEY: ${ALPACA_API_KEY:-}
+      ALPACA_SECRET_KEY: ${ALPACA_SECRET_KEY:-}
+      TZ: ${TZ:-UTC}
+    ports:
+      - "127.0.0.1:${DASHBOARD_API_PORT:-8001}:8000"
+    networks:
+      - infrastructure
+    depends_on:
+      kafka:
+        condition: service_healthy
+      clickhouse-dashboard-user-init:
+        condition: service_completed_successfully
+      airflow-api-server:
+        condition: service_healthy
+    restart: unless-stopped
+    mem_limit: 512m
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready', timeout=3)"
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
   airflow-init:
     image: stock-airflow:3.4.0
     user: "${AIRFLOW_UID:-50000}:0"
@@ -195,6 +262,8 @@ services:
       AIRFLOW__METRICS__STATSD_PORT: "9125"
       AIRFLOW__METRICS__STATSD_PREFIX: airflow
       PROMETHEUS_PUSHGATEWAY_URL: ${AIRFLOW_PROMETHEUS_PUSHGATEWAY_URL:-}
+      PROMETHEUS_INGESTION_METRICS_PORT: ${PROMETHEUS_INGESTION_METRICS_PORT:-9464}
+      PROMETHEUS_SPARK_METRICS_PORT: ${PROMETHEUS_SPARK_METRICS_PORT:-9465}
       TZ: ${TZ:-UTC}
     volumes: &airflow-volumes
       - ./airflow/airflow-db-url.sh:/opt/airflow/airflow-db-url.sh:ro
@@ -255,6 +324,9 @@ services:
         ipv4_address: ${AIRFLOW_SPARK_DRIVER_IP:-172.29.240.10}
     ports:
       - "127.0.0.1:${SPARK_UI_PORT:-4040}:${SPARK_UI_PORT:-4040}"
+    expose:
+      - "9464"
+      - "9465"
     command: scheduler
     restart: unless-stopped
     mem_limit: 3g

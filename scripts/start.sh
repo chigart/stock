@@ -52,9 +52,9 @@ wait_for_healthy_services api
 "$SCRIPT_DIR/spark-standalone.sh" start
 "$SCRIPT_DIR/spark-standalone.sh" status
 compose up --build -d airflow-init airflow-api-server airflow-scheduler \
-    airflow-dag-processor airflow-triggerer airflow-statsd-exporter
+    airflow-dag-processor airflow-triggerer airflow-statsd-exporter dashboard-api
 wait_for_healthy_services airflow-api-server airflow-scheduler \
-    airflow-dag-processor airflow-triggerer
+    airflow-dag-processor airflow-triggerer dashboard-api
 
-printf 'Default local stack is healthy, including the simulation API, Airflow, and Spark Standalone.\n'
+printf 'Default local stack is healthy, including both APIs, Airflow, and Spark Standalone.\n'
 compose ps

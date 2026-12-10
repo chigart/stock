@@ -7,6 +7,7 @@ KAFKA_COMPOSE := PROJECT_ROOT_HOST=$(CURDIR) AIRFLOW_UID=$(shell id -u) docker c
 	kafka-consume ingest-alpaca ingest-alpaca-test ingest-alpaca-dry-run \
 	clickhouse-init stream-start stream-status stream-stop test-unit test-integration \
 	frontend-install frontend-dev frontend-build frontend-test frontend-test-e2e \
+	dashboard-install dashboard-dev dashboard-build dashboard-test \
 	test-clickhouse-integration test-ingestion test-spark test-spark-integration \
 	lint spark-setup spark-standalone-start spark-standalone-status \
 	spark-standalone-stop airflow-up airflow-down monitoring-up monitoring-down \
@@ -62,6 +63,18 @@ frontend-test: ## Run frontend unit and component tests
 
 frontend-test-e2e: ## Run browser workflows with deterministic API fixtures
 	@npm --prefix frontend run test:e2e
+
+dashboard-install: ## Install the separate data-engineering dashboard dependencies
+	@npm --prefix dashboard/frontend install
+
+dashboard-dev: ## Run the local data-engineering dashboard frontend
+	@npm --prefix dashboard/frontend run dev
+
+dashboard-build: ## Type-check and build the data-engineering dashboard
+	@npm --prefix dashboard/frontend run build
+
+dashboard-test: ## Run data-engineering dashboard component tests
+	@npm --prefix dashboard/frontend test
 
 spark-setup: ## Install Java and the Python 3.11 host Spark environment (Ubuntu/Debian)
 	@sudo -A apt-get update

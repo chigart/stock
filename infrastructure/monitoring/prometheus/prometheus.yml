@@ -53,6 +53,14 @@ scrape_configs:
     static_configs:
       - targets: ["host.docker.internal:9464"]
 
+  - job_name: airflow-ingestion
+    static_configs:
+      - targets: ["airflow-scheduler:9464"]
+
   - job_name: spark-streaming
     static_configs:
       - targets: ["host.docker.internal:9465"]
+
+  - job_name: airflow-spark-streaming
+    static_configs:
+      - targets: ["airflow-scheduler:9465"]

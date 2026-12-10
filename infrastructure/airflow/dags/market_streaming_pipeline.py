@@ -1,7 +1,9 @@
 """Airflow orchestration for the continuous Alpaca-to-Spark workflow."""
 
 import logging
+import os
 from datetime import datetime, timezone
+from typing import Any
 
 from airflow.providers.standard.operators.python import PythonOperator
 from airflow.sdk import DAG
@@ -20,13 +22,42 @@ def _initialize_topics() -> None:
         logger.info("%s Kafka topic %s", status, name)
 
 
-def _run_alpaca_ingestion() -> None:
+def _run_alpaca_ingestion(**context: Any) -> None:
     from stock_market_platform.config import load_settings
     from stock_market_platform.ingestion.application import AlpacaIngestionApplication
     from stock_market_platform.providers.alpaca.config import load_alpaca_settings
 
+    dag_run = context.get("dag_run")
+    conf = dag_run.conf if dag_run is not None else {}
+    if conf is None:
+        conf = {}
+    if not isinstance(conf, dict):
+        raise ValueError("Airflow DAG run conf must be an object")
+
+    environment = dict(os.environ)
+    stream_mode = conf.get("stream_mode")
+    if stream_mode is not None:
+        if stream_mode not in {"live", "test"}:
+            raise ValueError("stream_mode must be 'live' or 'test'")
+        environment["ALPACA_STREAM_MODE"] = stream_mode
+    if stream_mode == "test" and "symbols" not in conf:
+        environment["ALPACA_SYMBOLS"] = "FAKEPACA"
+
+    for key, environment_key in (
+        ("symbols", "ALPACA_SYMBOLS"),
+        ("channels", "ALPACA_CHANNELS"),
+    ):
+        value = conf.get(key)
+        if value is None:
+            continue
+        if isinstance(value, list) and all(isinstance(item, str) for item in value):
+            value = ",".join(value)
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"{key} must be a non-empty string or string list")
+        environment[environment_key] = value
+
     AlpacaIngestionApplication(
-        load_alpaca_settings(),
+        load_alpaca_settings(environment),
         load_settings(),
     ).run()
 

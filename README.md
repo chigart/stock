@@ -70,6 +70,8 @@ are running:
 | Airflow | [http://localhost:8080](http://localhost:8080) | After `make up`; use the Airflow credentials in `.env`. |
 | Simulation API | [http://localhost:8000/docs](http://localhost:8000/docs) | After `make up`; local OpenAPI UI. `API_PORT` sets the host port. |
 | Stock simulator | [http://localhost:5173](http://localhost:5173) | After `make frontend-dev`; local React development server. |
+| Data-engineering dashboard | [http://localhost:5174](http://localhost:5174) | After `make dashboard-dev`; separate local React application. |
+| Dashboard API | [http://localhost:8001/docs](http://localhost:8001/docs) | After `make up`; local-only operations and observability API. `DASHBOARD_API_PORT` sets the host port. |
 | Spark application UI | [http://localhost:4040](http://localhost:4040) | While a Spark task is running locally or in Airflow. `SPARK_UI_PORT` sets the fixed port (default `4040`); the task fails to bind if that port is occupied. |
 | Spark Standalone master | [http://localhost:8081](http://localhost:8081) | After `make up` or `make spark-standalone-start`. |
 | Spark Standalone worker | [http://localhost:8082](http://localhost:8082) | While the local Spark Standalone worker is running. |
@@ -159,6 +161,14 @@ Run the frontend validation commands with `make frontend-build` and
 `cd frontend && npx playwright install chromium`, then run
 `make frontend-test-e2e` for a deterministic browser workflow using API
 fixtures. See the [API guide](docs/api.md#frontend-development) for details.
+
+The separate Data Engineering Dashboard is available at
+`http://localhost:5174` after starting the stack with `make up`, installing
+its packages with `make dashboard-install`, and running `make dashboard-dev`.
+It shows open/closed market status but supports both live and Alpaca FAKEPACA
+test-stream ingestion at any time. See the
+[dashboard guide](docs/data-engineering-dashboard.md) for integrations,
+allowlisted operations, and local-only configuration.
 
 Alpaca credentials and feed settings are optional for unrelated commands.
 Follow the [Alpaca ingestion workflow](#alpaca-ingestion-workflow) after

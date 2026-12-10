@@ -60,6 +60,11 @@ INGESTION_ERRORS = Counter(
     "Ingestion failures by bounded error class.",
     ("error_type",),
 )
+INGESTION_CONNECTION_EVENTS = Counter(
+    "stock_ingestion_connection_events_total",
+    "Alpaca stream disconnect and reconnect events.",
+    ("event",),
+)
 INGESTION_EVENT_LATENCY = Gauge(
     "stock_ingestion_event_latency_seconds",
     "Latest provider event-to-receipt latency.",

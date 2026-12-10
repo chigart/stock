@@ -12,6 +12,7 @@ from typing import Generic, Protocol, TypeVar
 
 from stock_market_platform.events import MarketEvent
 from stock_market_platform.observability import (
+    INGESTION_CONNECTION_EVENTS,
     INGESTION_ERRORS,
     INGESTION_EVENT_LATENCY,
     INGESTION_LAST_EVENT,
@@ -153,6 +154,7 @@ class KafkaIngestionPipeline(Generic[RawMessageT]):
 
     def record_disconnect(self, disconnected_at: datetime) -> None:
         disconnected_at = self._utc(disconnected_at)
+        INGESTION_CONNECTION_EVENTS.labels(event="disconnect").inc()
         with self._statistics_lock:
             self._disconnect_time = disconnected_at
             last_event_time = self._last_event_time
@@ -171,6 +173,7 @@ class KafkaIngestionPipeline(Generic[RawMessageT]):
         )
 
     def record_reconnect_attempt(self, attempted_at: datetime) -> None:
+        INGESTION_CONNECTION_EVENTS.labels(event="reconnect_attempt").inc()
         with self._statistics_lock:
             self._reconnects += 1
             reconnect_number = self._reconnects
@@ -184,6 +187,7 @@ class KafkaIngestionPipeline(Generic[RawMessageT]):
 
     def record_reconnected(self, reconnected_at: datetime) -> None:
         reconnected_at = self._utc(reconnected_at)
+        INGESTION_CONNECTION_EVENTS.labels(event="reconnected").inc()
         with self._statistics_lock:
             self._reconnection_time = reconnected_at
             disconnected_at = self._disconnect_time
