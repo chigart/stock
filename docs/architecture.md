@@ -66,8 +66,10 @@ the default local development stack and orchestrates the complete historical
 batch and continuous streaming workflows. Its DAGs invoke the existing
 ingestion and processing components; standalone CLI stages remain available
 for debugging. The local FastAPI backend serves persisted historical
-simulations; the frontend is not implemented. See the [API guide](api.md) for
-its architecture and operations.
+simulations through a React + TypeScript frontend. A paginated read-only
+market-history endpoint returns bars only through the persisted simulation
+clock, using the session's pinned Gold manifest. See the [API guide](api.md)
+for its architecture and operations.
 
 The current streaming path is:
 
@@ -145,7 +147,8 @@ future-bar access and maintains in-memory order and portfolio state. The local
 FastAPI backend reuses this engine, stores operational accounts and simulation
 commands/results in PostgreSQL, and reconstructs sessions through deterministic
 command replay. It pins the Gold manifest version for recovery; ClickHouse
-remains dedicated to analytical market data. The frontend is not implemented.
+remains dedicated to analytical market data. The React frontend uses the
+versioned API and does not calculate authoritative financial values.
 
 ## Historical batch data flow
 

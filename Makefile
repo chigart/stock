@@ -6,6 +6,7 @@ KAFKA_COMPOSE := PROJECT_ROOT_HOST=$(CURDIR) AIRFLOW_UID=$(shell id -u) docker c
 	kafka-topics-init kafka-topics-list kafka-topics-describe kafka-produce \
 	kafka-consume ingest-alpaca ingest-alpaca-test ingest-alpaca-dry-run \
 	clickhouse-init stream-start stream-status stream-stop test-unit test-integration \
+	frontend-install frontend-dev frontend-build frontend-test frontend-test-e2e \
 	test-clickhouse-integration test-ingestion test-spark test-spark-integration \
 	lint spark-setup spark-standalone-start spark-standalone-status \
 	spark-standalone-stop airflow-up airflow-down monitoring-up monitoring-down \
@@ -46,6 +47,21 @@ reset: ## Destructively remove infrastructure data after confirmation
 
 validate: ## Validate the Compose configuration
 	@docker compose --env-file .env -f infrastructure/docker-compose.yml config --quiet
+
+frontend-install: ## Install local React frontend dependencies
+	@npm --prefix frontend install
+
+frontend-dev: ## Start the React frontend with the local API proxy
+	@npm --prefix frontend run dev
+
+frontend-build: ## Type-check and build the frontend
+	@npm --prefix frontend run build
+
+frontend-test: ## Run frontend unit and component tests
+	@npm --prefix frontend test
+
+frontend-test-e2e: ## Run browser workflows with deterministic API fixtures
+	@npm --prefix frontend run test:e2e
 
 spark-setup: ## Install Java and the Python 3.11 host Spark environment (Ubuntu/Debian)
 	@sudo -A apt-get update

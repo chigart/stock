@@ -147,6 +147,13 @@ def test_simulation_events_rebuild_and_order_idempotency(tmp_path) -> None:
             assert created.status_code == 201, created.text
             session_id = created.json()["id"]
             assert created.json()["dataset_version"]
+            no_history_before_start = client.get(
+                f"/api/v1/sessions/{session_id}/market-data",
+                headers=headers,
+                params={"instrument_key": "key-a"},
+            )
+            assert no_history_before_start.status_code == 200
+            assert no_history_before_start.json()["items"] == []
 
             configured = client.post(
                 f"/api/v1/sessions/{session_id}/configure",
@@ -165,6 +172,12 @@ def test_simulation_events_rebuild_and_order_idempotency(tmp_path) -> None:
                 f"/api/v1/sessions/{session_id}/start", headers=headers
             )
             assert started.status_code == 200, started.text
+            no_history_before_advance = client.get(
+                f"/api/v1/sessions/{session_id}/market-data",
+                headers=headers,
+                params={"instrument_key": "key-a"},
+            )
+            assert no_history_before_advance.json()["items"] == []
             order_body = {
                 "instrument_key": "key-a",
                 "side": "buy",
@@ -215,6 +228,25 @@ def test_simulation_events_rebuild_and_order_idempotency(tmp_path) -> None:
             assert Decimal(
                 recovered.json()["current_market_data"]["key-a"]["close"]
             ) == Decimal("10")
+            observed_history = client.get(
+                f"/api/v1/sessions/{session_id}/market-data",
+                headers=headers,
+                params={"instrument_key": "key-a"},
+            )
+            assert observed_history.status_code == 200
+            assert [bar["trade_date"] for bar in observed_history.json()["items"]] == [
+                "2020-01-02"
+            ]
+            future_history = client.get(
+                f"/api/v1/sessions/{session_id}/market-data",
+                headers=headers,
+                params={
+                    "instrument_key": "key-a",
+                    "end_date": "2020-01-03",
+                },
+            )
+            assert future_history.status_code == 422
+            assert future_history.json()["error"]["code"] == "future_market_data"
 
             restarted_app = create_app(
                 app.state.settings,
@@ -240,6 +272,32 @@ def test_simulation_events_rebuild_and_order_idempotency(tmp_path) -> None:
             assert Decimal(snapshots.json()["items"][0]["equity"]) == Decimal(
                 "998.75"
             )
+            advanced_again = client.post(
+                f"/api/v1/sessions/{session_id}/advance", headers=headers
+            )
+            assert advanced_again.status_code == 200
+            recent_bars = client.get(
+                f"/api/v1/sessions/{session_id}/market-data",
+                headers=headers,
+                params={
+                    "instrument_key": "key-a",
+                    "limit": 1,
+                    "sort_order": "desc",
+                },
+            )
+            assert recent_bars.status_code == 200
+            assert recent_bars.json()["total"] == 2
+            assert recent_bars.json()["items"][0]["trade_date"] == "2020-01-03"
+            future_bar = client.get(
+                f"/api/v1/sessions/{session_id}/market-data",
+                headers=headers,
+                params={
+                    "instrument_key": "key-a",
+                    "end_date": "2020-01-06",
+                },
+            )
+            assert future_bar.status_code == 422
+            assert future_bar.json()["error"]["code"] == "future_market_data"
     finally:
         database_engine.dispose()
 

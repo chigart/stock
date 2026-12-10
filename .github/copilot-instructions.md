@@ -83,6 +83,10 @@ Keep resource consumption reasonable. Prefer simple, maintainable solutions over
 - Prefer updating existing documentation over creating redundant documents.
 - If important logic or architecture was changed, update `docs/architecture.md` with summary, keep it short. Don't update in case of config or UI changes.
 
+## Frontend
+
+- Keep all color variables in separate file, never hardcode
+
 ## GitHub Copilot Agent Guidelines
 
 Before making changes:

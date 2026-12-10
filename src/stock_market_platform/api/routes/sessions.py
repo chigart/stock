@@ -1,5 +1,6 @@
 """Historical dataset and simulation lifecycle routes."""
 
+from datetime import date
 from decimal import Decimal
 from typing import Any, Literal
 from uuid import UUID
@@ -42,9 +43,61 @@ from stock_market_platform.simulator.engine import (
     HistoricalSimulation,
     SimulationStateError,
 )
-from stock_market_platform.simulator.models import SimulationConfig
+from stock_market_platform.simulator.models import DailyBar, SimulationConfig
 
 router = APIRouter(prefix="/api/v1", tags=["sessions"])
+
+
+@router.get(
+    "/sessions/{session_id}/market-data",
+    response_model=PageResponse[DailyBar],
+)
+def session_market_data(
+    session_id: UUID,
+    request: Request,
+    instrument_key: str = Query(min_length=1, max_length=256),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+    start_date: date | None = None,
+    end_date: date | None = None,
+    limit: int = Query(default=100, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    sort_order: Literal["asc", "desc"] = "asc",
+) -> PageResponse[DailyBar]:
+    simulation = owned_session(db, session_id, user.id)
+    engine = rebuild_engine(db, simulation, request.app.state.settings)
+    if start_date is not None and end_date is not None and start_date > end_date:
+        raise api_error(
+            "invalid_range", "start_date must be on or before end_date", 422
+        )
+    if instrument_key not in engine.config.instrument_keys:
+        raise api_error(
+            "instrument_not_found",
+            "Instrument is not part of this simulation",
+            status.HTTP_404_NOT_FOUND,
+        )
+    if end_date is not None and (
+        engine.current_date is None or end_date > engine.current_date
+    ):
+        raise api_error(
+            "future_market_data",
+            "Market data cannot be requested after the current simulation date",
+            422,
+        )
+    items = list(engine.market_history(instrument_key))
+    if start_date is not None:
+        items = [bar for bar in items if bar.trade_date >= start_date]
+    if end_date is not None:
+        items = [bar for bar in items if bar.trade_date <= end_date]
+    if sort_order == "desc":
+        items.reverse()
+    total = len(items)
+    return PageResponse[DailyBar](
+        items=items[offset : offset + limit],
+        limit=limit,
+        offset=offset,
+        total=total,
+    )
 
 
 def _validated_config(

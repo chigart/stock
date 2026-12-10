@@ -101,6 +101,19 @@ class HistoricalSimulation:
             }
         )
 
+    def market_history(self, instrument_key: str) -> tuple[DailyBar, ...]:
+        """Return observed bars for an instrument, bounded by the simulation clock."""
+        if instrument_key not in self.config.instrument_keys:
+            raise ValueError(f"Instrument {instrument_key} is not in this simulation")
+        if self.current_date is None:
+            return ()
+        return tuple(
+            bar
+            for session in self._sessions
+            if session <= self.current_date
+            if (bar := self._market_data.bar_for(instrument_key, session)) is not None
+        )
+
     def start(self) -> None:
         if self.status != SimulationStatus.CREATED:
             raise SimulationStateError("Only a created simulation can be started")

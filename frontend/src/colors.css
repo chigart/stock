@@ -1,0 +1,91 @@
+:root {
+  color-scheme: dark;
+  --color-page: #0c1119;
+  --color-text: #edf2f8;
+  --color-text-strong: #f1f5fa;
+  --color-text-bright: #ffffff;
+  --color-text-on-accent: #11191a;
+  --color-brand-ink: #0b1717;
+  --color-muted: #8d9aad;
+  --color-subtle: #667487;
+  --color-label: #b7c2d0;
+  --color-placeholder: #6d7a8b;
+  --color-table-text: #cbd4df;
+  --color-button-text: #c8d1dd;
+  --color-pill-text: #c4cedb;
+  --color-success-text: #9ce5d2;
+  --color-error-text: #ffc0bc;
+  --color-status-running-text: #78ddbd;
+  --color-status-paused-text: #edc57f;
+  --color-status-complete-text: #9cb4ff;
+  --color-status-rejected-text: #f5a2a0;
+  --color-accent: #40c4a0;
+  --color-accent-strong: #31ad8c;
+  --color-accent-hover: #5ad2b1;
+  --color-blue: #7b9cff;
+  --color-warning: #eab766;
+  --color-danger: #f27b78;
+  --color-surface: #141c27;
+  --color-surface-raised: #192331;
+  --color-surface-button: #202c3b;
+  --color-surface-button-hover: #263547;
+  --color-surface-quiet-hover: #202a38;
+  --color-surface-pill: #202a37;
+  --color-surface-input: #101721;
+  --color-surface-dataset: #111a24;
+  --color-gradient-start: #17212d;
+  --color-gradient-end: #131b26;
+  --color-tooltip: #151d29;
+  --color-border: #283444;
+  --color-border-button: #3a4b60;
+  --color-border-button-hover: #60728a;
+  --color-border-quiet: #344153;
+  --color-border-input: #354357;
+  --color-border-input-hover: #50627a;
+  --color-border-card-hover: #4a6274;
+  --color-border-empty: #344355;
+  --color-border-pill: #3b4858;
+  --color-border-dataset: #304051;
+  --color-border-auth: #2b394a;
+  --color-border-tooltip: #344154;
+  --color-chart-grid: #283342;
+  --color-chart-axis: #8290a3;
+  --color-chart-tooltip-label: #aab5c4;
+  --color-chart-dot-outline: #111827;
+  --color-error-background: rgba(102, 39, 43, 0.27);
+  --color-error-border: rgba(242, 123, 120, 0.4);
+  --color-success-background: rgba(27, 86, 73, 0.25);
+  --color-success-border: rgba(64, 196, 160, 0.3);
+  --color-status-running-background: rgba(35, 101, 82, 0.25);
+  --color-status-running-border: rgba(64, 196, 160, 0.35);
+  --color-status-running-glow: rgba(64, 196, 160, 0.5);
+  --color-status-paused-background: rgba(119, 82, 36, 0.25);
+  --color-status-paused-border: rgba(234, 183, 102, 0.35);
+  --color-status-complete-background: rgba(55, 74, 129, 0.23);
+  --color-status-complete-border: rgba(123, 156, 255, 0.35);
+  --color-status-rejected-background: rgba(117, 52, 56, 0.24);
+  --color-status-rejected-border: rgba(242, 123, 120, 0.35);
+  --color-page-glow: rgba(52, 94, 122, 0.13);
+  --color-auth-glow: rgba(62, 127, 125, 0.16);
+  --color-topbar-border: rgba(115, 135, 160, 0.15);
+  --color-topbar-background: rgba(13, 19, 28, 0.88);
+  --color-footer-border: rgba(115, 135, 160, 0.12);
+  --color-session-border: rgba(115, 135, 160, 0.13);
+  --color-table-row-hover: rgba(255, 255, 255, 0.018);
+  --color-instrument-border: rgba(115, 135, 160, 0.1);
+  --color-instrument-hover: rgba(255, 255, 255, 0.025);
+  --color-auth-shadow: rgba(0, 0, 0, 0.26);
+  --color-transparent: transparent;
+  --chart-line-primary: var(--color-accent);
+  --chart-line-blue: var(--color-blue);
+  --chart-line-warning: var(--color-warning);
+  --chart-line-color: var(--chart-line-primary);
+}
+
+.chart-tone-blue {
+  --chart-line-color: var(--chart-line-blue);
+}
+
+.chart-tone-warning {
+  --chart-line-color: var(--chart-line-warning);
+}

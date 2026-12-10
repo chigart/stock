@@ -5,8 +5,8 @@ provides a Docker Compose infrastructure foundation with Kafka, ClickHouse,
 and PostgreSQL, plus a Python CLI for synthetic event production, Kafka
 consumption, Alpaca market-data ingestion, and Spark streaming and batch
 processing. Optional local Airflow orchestration runs the historical batch
-pipeline. A local backend API serves persisted historical simulations; the
-frontend remains future work. See the
+pipeline. A local backend API and React frontend serve persisted historical
+simulations. See the
 [stream-processing guides](docs/stream-processing/architecture.md) for
 pipeline behavior, event contracts, data quality, event time, and operations.
 
@@ -69,6 +69,7 @@ are running:
 |---|---|---|
 | Airflow | [http://localhost:8080](http://localhost:8080) | After `make up`; use the Airflow credentials in `.env`. |
 | Simulation API | [http://localhost:8000/docs](http://localhost:8000/docs) | After `make up`; local OpenAPI UI. `API_PORT` sets the host port. |
+| Stock simulator | [http://localhost:5173](http://localhost:5173) | After `make frontend-dev`; local React development server. |
 | Spark application UI | [http://localhost:4040](http://localhost:4040) | While a Spark task is running locally or in Airflow. `SPARK_UI_PORT` sets the fixed port (default `4040`); the task fails to bind if that port is occupied. |
 | Spark Standalone master | [http://localhost:8081](http://localhost:8081) | After `make up` or `make spark-standalone-start`. |
 | Spark Standalone worker | [http://localhost:8082](http://localhost:8082) | While the local Spark Standalone worker is running. |
@@ -130,6 +131,34 @@ python -m pip install -e ".[api,dev]"
 The API is started by the default Compose stack. Its architecture, endpoints,
 authentication, database migrations, and local development workflow are
 documented in the [simulation API guide](docs/api.md).
+
+## Frontend development
+
+The local frontend requires Node.js 20 or newer and npm. Install dependencies
+and start the API and frontend:
+
+```bash
+make up
+make frontend-install
+make frontend-dev
+```
+
+Open [http://localhost:5173](http://localhost:5173). Vite proxies `/api` to
+`http://localhost:8000` by default, so browser requests remain same-origin.
+`make up` starts the API as well as the frontend's infrastructure dependencies.
+Confirm it is ready at [http://localhost:8000/health/ready](http://localhost:8000/health/ready);
+if it is not, inspect it with `make logs-api` before retrying registration.
+Set `VITE_API_PROXY_TARGET` in `frontend/.env.local` when the API uses a
+different local host or port. `VITE_API_BASE_URL` can override the browser API
+base URL when a deployment provides its own same-origin or CORS-enabled API.
+The bearer token is stored in `sessionStorage` and cleared on sign-out or when
+the browser tab closes.
+
+Run the frontend validation commands with `make frontend-build` and
+`make frontend-test`. Install the Playwright browser once with
+`cd frontend && npx playwright install chromium`, then run
+`make frontend-test-e2e` for a deterministic browser workflow using API
+fixtures. See the [API guide](docs/api.md#frontend-development) for details.
 
 Alpaca credentials and feed settings are optional for unrelated commands.
 Follow the [Alpaca ingestion workflow](#alpaca-ingestion-workflow) after

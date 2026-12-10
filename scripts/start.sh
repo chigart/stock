@@ -47,6 +47,8 @@ wait_for_healthy_services() {
 compose up -d kafka clickhouse postgres
 wait_for_healthy_services kafka clickhouse postgres
 compose exec -T postgres /docker-entrypoint-initdb.d/01-create-app-user.sh
+compose up --build -d api
+wait_for_healthy_services api
 "$SCRIPT_DIR/spark-standalone.sh" start
 "$SCRIPT_DIR/spark-standalone.sh" status
 compose up --build -d airflow-init airflow-api-server airflow-scheduler \
@@ -54,5 +56,5 @@ compose up --build -d airflow-init airflow-api-server airflow-scheduler \
 wait_for_healthy_services airflow-api-server airflow-scheduler \
     airflow-dag-processor airflow-triggerer
 
-printf 'Default local stack is healthy, including Airflow and Spark Standalone.\n'
+printf 'Default local stack is healthy, including the simulation API, Airflow, and Spark Standalone.\n'
 compose ps

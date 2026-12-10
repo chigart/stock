@@ -160,6 +160,13 @@ ENV/
 env.bak/
 venv.bak/
 /data/
+frontend/node_modules/
+frontend/dist/
+frontend/test-results/
+frontend/playwright-report/
+frontend/*.tsbuildinfo
+frontend/.env*
+!frontend/.env.example
 
 # Conda environments
 conda-meta/
