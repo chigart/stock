@@ -30,14 +30,8 @@ The planned stack includes:
 Use the existing stack and conventions. Do not introduce additional technologies without a clear technical reason.
 
 ## Project Constraints
-
-- Local development and execution only.
-- No cloud infrastructure or paid hosting.
-- No Kubernetes.
-- Infrastructure budget: $0/month.
-- Development machine: Linux, 16 GB RAM.
-
-Keep resource consumption reasonable. Prefer simple, maintainable solutions over unnecessary infrastructure complexity.
+- Development machine: Linux, 8 GB RAM.
+- Keep resource consumption reasonable. Prefer simple, maintainable solutions over unnecessary infrastructure complexity.
 
 ## Engineering Principles
 
