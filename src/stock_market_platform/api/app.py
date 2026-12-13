@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 from fastapi import Depends, FastAPI, HTTPException, Request, status
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from prometheus_client import Counter, Histogram, make_asgi_app
 from sqlalchemy import text
@@ -17,13 +18,19 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from stock_market_platform.api.analytics import ClickHouseAnalytics
 from stock_market_platform.api.auth import router as auth_router
-from stock_market_platform.api.config import ApiSettings, load_api_settings
+from stock_market_platform.api.config import (
+    ApiSettings,
+    load_api_settings,
+    load_cors_allowed_origins,
+)
 from stock_market_platform.api.database import (
     create_database_engine,
     create_session_factory,
     get_db,
 )
+from stock_market_platform.api.routes.analytics import router as analytics_router
 from stock_market_platform.api.routes.orders import router as orders_router
 from stock_market_platform.api.routes.portfolios import router as portfolios_router
 from stock_market_platform.api.routes.sessions import router as sessions_router
@@ -71,6 +78,9 @@ def create_app(
         _configure_logging()
         configured = settings or load_api_settings()
         application.state.settings = configured
+        application.state.clickhouse_analytics = ClickHouseAnalytics(
+            configured.clickhouse_read
+        )
         if session_factory is None:
             engine = create_database_engine(configured)
             application.state.session_factory = create_session_factory(engine)
@@ -93,10 +103,24 @@ def create_app(
         description="Local API for deterministic historical trading simulations.",
         lifespan=lifespan,
     )
+    cors_allowed_origins = (
+        settings.cors_allowed_origins
+        if settings is not None
+        else load_cors_allowed_origins()
+    )
+    if cors_allowed_origins:
+        application.add_middleware(
+            CORSMiddleware,
+            allow_origins=list(cors_allowed_origins),
+            allow_credentials=False,
+            allow_methods=["GET", "POST", "PATCH", "DELETE"],
+            allow_headers=["Authorization", "Content-Type", "Idempotency-Key"],
+        )
     application.include_router(auth_router)
     application.include_router(portfolios_router)
     application.include_router(sessions_router)
     application.include_router(orders_router)
+    application.include_router(analytics_router)
 
     @application.middleware("http")
     async def observe_request(request: Request, call_next):

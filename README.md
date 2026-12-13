@@ -162,6 +162,32 @@ Run the frontend validation commands with `make frontend-build` and
 `make frontend-test-e2e` for a deterministic browser workflow using API
 fixtures. See the [API guide](docs/api.md#frontend-development) for details.
 
+## Production deployment and updates
+
+Milestone 13 production uses a private FastAPI/PostgreSQL/ClickHouse Docker
+network, Caddy for the public API, and Cloudflare Pages for the simulator
+frontend. The game engine continues to use immutable, version-pinned Gold
+Parquet datasets; ClickHouse Marts serve read-only analytics. Production
+user-owned setup is sequenced in the
+[production setup runbook](docs/user-production-setup.md), with detailed
+commands and checks in [Task 3](docs/task3.md), [Task 4](docs/task4.md), and
+[Task 5](docs/task5.md).
+
+- **Frontend:** validate with `make frontend-build` and `make frontend-test`,
+  then deploy the selected Git branch through the Cloudflare Pages project.
+  Configure `VITE_API_BASE_URL` as the production API origin.
+- **Backend:** build and transfer a new versioned API image following
+  [Task 3](docs/task3.md); update `API_IMAGE` and recreate only the API
+  service. Never deploy a floating `latest` tag.
+- **Database/schema:** review and validate migrations before deployment.
+  Apply PostgreSQL migrations through the Task 3 deployment process and
+  ClickHouse schema migrations with the documented one-off utility. Back up
+  before schema changes; do not delete production volumes or overwrite a
+  pinned Gold release.
+- **Historical data:** publish a new immutable Gold release and transfer the
+  matching ClickHouse Core/Mart export using [Task 2](docs/task2.md). Keep
+  existing releases available for sessions that pin their manifest.
+
 The separate Data Engineering Dashboard is available at
 `http://localhost:5174` after starting the stack with `make up`, installing
 its packages with `make dashboard-install`, and running `make dashboard-dev`.

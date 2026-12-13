@@ -69,7 +69,9 @@ for debugging. The local FastAPI backend serves persisted historical
 simulations through a React + TypeScript frontend. A paginated read-only
 market-history endpoint returns bars only through the persisted simulation
 clock, using the session's pinned Gold manifest. See the [API guide](api.md)
-for its architecture and operations.
+for its architecture and operations. Separate authenticated API analytics
+routes query ClickHouse Marts using a read-only account; ClickHouse outages do
+not block Gold-backed game history or PostgreSQL-backed simulation state.
 
 The separate local Data Engineering Dashboard has its own React + TypeScript
 frontend and lightweight FastAPI service. It reads metrics, Airflow execution
@@ -156,8 +158,10 @@ future-bar access and maintains in-memory order and portfolio state. The local
 FastAPI backend reuses this engine, stores operational accounts and simulation
 commands/results in PostgreSQL, and reconstructs sessions through deterministic
 command replay. It pins the Gold manifest version for recovery; ClickHouse
-remains dedicated to analytical market data. The React frontend uses the
-versioned API and does not calculate authoritative financial values.
+remains dedicated to analytical market data served by separate read-only API
+endpoints. Neither the engine nor simulation history queries read ClickHouse.
+The React frontend uses the versioned API and does not calculate authoritative
+financial values.
 
 ## Historical batch data flow
 

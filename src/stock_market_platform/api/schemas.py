@@ -229,3 +229,45 @@ class PageResponse(ApiModel, Generic[ItemT]):
     limit: int
     offset: int
     total: int
+
+
+class DailyMarketPerformanceResponse(ApiModel):
+    trade_date: date
+    source_dataset: str
+    category: str
+    instrument_count: int
+    advancing_count: int
+    declining_count: int
+    unchanged_count: int
+    average_intraday_return_pct: Decimal
+    total_volume: Decimal
+    dollar_volume: Decimal
+    generated_at: datetime
+
+
+class InstrumentPerformanceResponse(ApiModel):
+    instrument_key: str
+    source_dataset: str
+    category: str
+    symbol: str
+    first_date: date
+    last_date: date
+    first_open: Decimal
+    last_close: Decimal
+    period_return_pct: Decimal
+    trading_days: int
+    total_volume: Decimal
+    highest_price: Decimal
+    lowest_price: Decimal
+    generated_at: datetime
+
+
+class DailyTradingVolumeResponse(ApiModel):
+    instrument_key: str
+    trade_date: date
+    source_dataset: str
+    category: str
+    symbol: str
+    volume: Decimal
+    dollar_volume: Decimal
+    generated_at: datetime

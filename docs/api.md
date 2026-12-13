@@ -24,8 +24,12 @@ uvicorn stock_market_platform.api.app:app --reload
 
 The API uses `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_DATABASE`,
 `POSTGRES_APP_USER`, and `POSTGRES_APP_PASSWORD`. `DATA_LAKE_ROOT` identifies
-the Gold data root. `API_TOKEN_TTL_SECONDS` defaults to 86400 and is bounded
-to 5 minutes through 30 days.
+the Gold data root. ClickHouse analytics uses `CLICKHOUSE_HOST`,
+`CLICKHOUSE_HTTP_PORT`, `CLICKHOUSE_DATABASE`, `CLICKHOUSE_API_USER`, and
+`CLICKHOUSE_API_PASSWORD`; the API reader account must be read-only on the
+three analytics Marts. `CORS_ALLOWED_ORIGINS` is a comma-separated list of
+explicit browser origins and defaults to empty. `API_TOKEN_TTL_SECONDS`
+defaults to 86400 and is bounded to 5 minutes through 30 days.
 
 ## Authentication and ownership
 
@@ -54,6 +58,7 @@ original order, while a different request returns 409.
 | Market history | `GET /api/v1/sessions/{id}/market-data?instrument_key=...` |
 | Orders | `POST /api/v1/sessions/{id}/orders`; `GET` the order collection or `/{order_id}`; cancel with `POST .../orders/{order_id}/cancel` |
 | Results | `GET /api/v1/sessions/{id}/executions` and `/snapshots`; `GET /api/v1/portfolios/{id}/performance` |
+| Analytics | `GET /api/v1/analytics/market-performance`, `/instrument-performance`, and `/trading-volume` |
 | Operations | `GET /health/live`, `/health/ready`, and `/metrics` |
 
 The market-history endpoint returns a paginated series of validated daily bars
@@ -79,7 +84,22 @@ configured starting cash and an empty position set. Historical snapshots and
 performance queries are scoped to the latest simulation and support date
 filters and bounded pagination. Financial values are persisted as exact
 PostgreSQL numeric decimals. PostgreSQL owns operational data; ClickHouse
-remains reserved for analytical market data.
+serves read-only market analytics.
+
+The three analytics endpoints query the corresponding ClickHouse Marts:
+daily market performance, instrument performance, and daily trading volume.
+Daily endpoints require a date range no longer than 366 calendar days; all
+endpoints cap pages at 100 rows and offsets at 100,000. Filters are bound
+parameters, and queries use `FINAL` to read logical rows from
+`ReplacingMergeTree` tables. Access requires a bearer token. The API connects
+with a dedicated ClickHouse account that has `SELECT` only on these three
+Marts; it does not receive schema/writer credentials or query Core facts.
+
+`/health/ready` checks PostgreSQL only. If ClickHouse is unavailable, the
+analytics routes return a structured `503`, while authentication,
+PostgreSQL-backed operations, and game simulation remain available. Game
+history always comes from the session's immutable, version-pinned Gold
+Parquet release; ClickHouse is not a game-engine dependency.
 
 The service emits structured JSON logs, readiness and liveness checks, and
 Prometheus request count/latency metrics. The optional monitoring profile

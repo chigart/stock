@@ -1,0 +1,18 @@
+{$API_DOMAIN} {
+	log {
+		output stdout
+		format json
+	}
+
+	request_body {
+		max_size 2MB
+	}
+
+	reverse_proxy api:8000 {
+		transport http {
+			dial_timeout 5s
+			response_header_timeout 60s
+			read_timeout 60s
+		}
+	}
+}
