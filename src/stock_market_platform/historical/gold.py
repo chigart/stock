@@ -40,6 +40,7 @@ class _GoldProduct:
     metric_semantics: str
     supports_symbols: bool = True
     yearly_partitioned: bool = False
+    instrument_key_batch_size: int | None = None
 
 
 def _schema(
@@ -124,6 +125,7 @@ _PRODUCTS = {
         date_filter="trade_date",
         metric_semantics="One row per source-qualified instrument and session date.",
         yearly_partitioned=True,
+        instrument_key_batch_size=64,
     ),
     "game_daily_bars": _GoldProduct(
         name="game_daily_bars",
@@ -152,6 +154,7 @@ _PRODUCTS = {
             "Validated daily bars at source-qualified instrument and session grain."
         ),
         yearly_partitioned=True,
+        instrument_key_batch_size=64,
     ),
 }
 
@@ -188,6 +191,7 @@ def _product_query(
     end_date: date | None,
     categories: tuple[str, ...] | None,
     symbols: tuple[str, ...] | None,
+    instrument_keys: tuple[str, ...] | None = None,
 ) -> tuple[str, dict[str, object], dict[str, object]]:
     conditions = ["1"]
     parameters: dict[str, object] = {}
@@ -221,6 +225,9 @@ def _product_query(
     if symbols and product.supports_symbols:
         conditions.append("symbol IN {symbols:Array(String)}")
         parameters["symbols"] = list(symbols)
+    if instrument_keys is not None:
+        conditions.append("instrument_key IN {instrument_keys:Array(String)}")
+        parameters["instrument_keys"] = list(instrument_keys)
 
     fields = ", ".join(product.schema.names)
     query = (
@@ -233,6 +240,36 @@ def _product_query(
             " max_threads = 1, max_final_threads = 1, max_block_size = 8192"
         )
     return query, parameters, applied
+
+
+def _instrument_key_batches(
+    client: GoldWarehouseClient,
+    product: _GoldProduct,
+) -> tuple[tuple[str, ...], ...]:
+    if product.instrument_key_batch_size is None:
+        raise ValueError(f"{product.name} does not use instrument-key batching")
+
+    query = (
+        f"SELECT DISTINCT instrument_key FROM {product.table} "
+        "ORDER BY instrument_key SETTINGS max_threads = 1, max_block_size = 8192"
+    )
+    instrument_keys = []
+    previous_key: str | None = None
+    for block in client.query_row_blocks(query):
+        for row in block:
+            if len(row) != 1 or not isinstance(row[0], str):
+                raise RuntimeError("ClickHouse returned an invalid instrument key")
+            instrument_key = row[0]
+            if previous_key is not None and instrument_key <= previous_key:
+                raise RuntimeError("ClickHouse returned unsorted instrument keys")
+            instrument_keys.append(instrument_key)
+            previous_key = instrument_key
+
+    batch_size = product.instrument_key_batch_size
+    return tuple(
+        tuple(instrument_keys[start : start + batch_size])
+        for start in range(0, len(instrument_keys), batch_size)
+    )
 
 
 def _write_product(
@@ -252,6 +289,20 @@ def _write_product(
         categories=categories,
         symbols=symbols,
     )
+    if product.instrument_key_batch_size is None:
+        queries = ((query, parameters),)
+    else:
+        queries = tuple(
+            _product_query(
+                product,
+                start_date=start_date,
+                end_date=end_date,
+                categories=categories,
+                symbols=symbols,
+                instrument_keys=instrument_keys,
+            )[:2]
+            for instrument_keys in _instrument_key_batches(client, product)
+        )
     output_path.parent.mkdir(parents=True, exist_ok=True)
     temporary_path: Path | None = None
     rows_written = 0
@@ -271,18 +322,19 @@ def _write_product(
             use_dictionary=True,
         )
         try:
-            for block in client.query_row_blocks(query, parameters):
-                if not block:
-                    continue
-                table = pa.Table.from_pylist(
-                    [
-                        dict(zip(product.schema.names, row, strict=True))
-                        for row in block
-                    ],
-                    schema=product.schema,
-                )
-                writer.write_table(table)
-                rows_written += table.num_rows
+            for query, parameters in queries:
+                for block in client.query_row_blocks(query, parameters):
+                    if not block:
+                        continue
+                    table = pa.Table.from_pylist(
+                        [
+                            dict(zip(product.schema.names, row, strict=True))
+                            for row in block
+                        ],
+                        schema=product.schema,
+                    )
+                    writer.write_table(table)
+                    rows_written += table.num_rows
         finally:
             writer.close()
         os.chmod(temporary_path, 0o644)

@@ -187,6 +187,9 @@ each partition with one query thread, a bounded block size, and one `FINAL`
 worker. This preserves replay deduplication because each table's sorting key
 includes the trade date, while avoiding cross-partition merges and limiting
 query memory on constrained ClickHouse instances.
+Daily trading volume and game bars are queried in ascending batches of 64
+instrument keys. The batches follow their leading ClickHouse sort key, keeping
+the final Parquet row order stable while bounding the data reconciled per query.
 `start_date` and `end_date` are inclusive for daily datasets. Instrument
 performance metrics are full-period mart values; those dates select
 instruments whose observed first/last range overlaps the requested interval.

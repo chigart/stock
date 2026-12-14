@@ -159,7 +159,7 @@ checks succeed:
 
 Kafka has a 1 GiB memory limit and a fixed 512 MiB JVM heap. ClickHouse has a
 1.5 GiB container limit, a 1.2 GB global server allocation limit, and an
-1 GB default per-query limit. PostgreSQL and the simulation API each have a
+1.1 GB default per-query limit. PostgreSQL and the simulation API each have a
 512 MiB memory limit. The combined configured container ceiling is 3.5 GiB.
 
 ## Integration tests
