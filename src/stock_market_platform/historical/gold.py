@@ -257,9 +257,20 @@ def _instrument_key_batches(
     previous_key: str | None = None
     for block in client.query_row_blocks(query):
         for row in block:
-            if len(row) != 1 or not isinstance(row[0], str):
+            if len(row) != 1:
                 raise RuntimeError("ClickHouse returned an invalid instrument key")
-            instrument_key = row[0]
+            value = row[0]
+            if isinstance(value, bytes):
+                try:
+                    instrument_key = value.decode("ascii")
+                except UnicodeDecodeError as error:
+                    raise RuntimeError(
+                        "ClickHouse returned a non-ASCII instrument key"
+                    ) from error
+            elif isinstance(value, str):
+                instrument_key = value
+            else:
+                raise RuntimeError("ClickHouse returned an invalid instrument key")
             if previous_key is not None and instrument_key <= previous_key:
                 raise RuntimeError("ClickHouse returned unsorted instrument keys")
             instrument_keys.append(instrument_key)

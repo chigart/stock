@@ -17,7 +17,7 @@ class _FakeGoldClient:
         self,
         blocks: Sequence[Sequence[Sequence[object]]] = (),
         *,
-        instrument_keys: Sequence[str] = (),
+        instrument_keys: Sequence[str | bytes] = (),
     ) -> None:
         self.blocks = blocks
         self.instrument_keys = instrument_keys
@@ -58,7 +58,7 @@ def test_gold_game_export_is_streamed_reproducible_and_checksummed(
             ],
             [],
         ],
-        instrument_keys=("instrument-key",),
+        instrument_keys=(b"instrument-key",),
     )
     filters = {
         "root": tmp_path / "lake",
