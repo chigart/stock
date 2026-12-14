@@ -30,7 +30,7 @@ def _trading_years(client: MartsWarehouseClient) -> list[int]:
     result = client.query(
         f"""
         SELECT DISTINCT toYear(trade_date)
-        FROM {_FACT_TABLE} FINAL
+        FROM {_FACT_TABLE}
         ORDER BY 1
         """
     )
@@ -42,6 +42,63 @@ def _trading_years(client: MartsWarehouseClient) -> list[int]:
     return years
 
 
+def _insert_instrument_mart(
+    client: MartsWarehouseClient,
+    years: list[int],
+) -> None:
+    yearly_summaries = []
+    for year in years:
+        yearly_summaries.append(
+            f"""
+            SELECT
+                instrument_key,
+                any(source_dataset) AS source_dataset,
+                any(category) AS category,
+                any(symbol) AS symbol,
+                min(trade_date) AS first_date,
+                max(trade_date) AS last_date,
+                argMin(open, trade_date) AS first_open,
+                argMax(close, trade_date) AS last_close,
+                count() AS trading_days,
+                sum(volume) AS total_volume,
+                max(high) AS highest_price,
+                min(low) AS lowest_price
+            FROM {_FACT_TABLE} FINAL
+            WHERE {_year_filter(year)}
+            GROUP BY instrument_key
+            """
+        )
+
+    client.command(
+        f"""
+        INSERT INTO {_INSTRUMENT_TABLE}
+        SELECT
+            instrument_key,
+            any(source_dataset) AS source_dataset,
+            any(category) AS category,
+            any(symbol) AS symbol,
+            min(first_date) AS first_date,
+            max(last_date) AS last_date,
+            argMin(first_open, first_date) AS first_open,
+            argMax(last_close, last_date) AS last_close,
+            CAST(
+                (argMax(last_close, last_date) - argMin(first_open, first_date))
+                    / argMin(first_open, first_date) * 100,
+                'Decimal(18, 8)'
+            ) AS period_return_pct,
+            toUInt32(sum(trading_days)) AS trading_days,
+            sum(total_volume) AS total_volume,
+            max(highest_price) AS highest_price,
+            min(lowest_price) AS lowest_price,
+            now64(6, 'UTC') AS generated_at
+        FROM (
+            {" UNION ALL ".join(yearly_summaries)}
+        ) AS yearly_summary
+        GROUP BY instrument_key
+        """
+    )
+
+
 def _year_filter(year: int) -> str:
     return (
         f"trade_date >= toDate('{year}-01-01') "
@@ -50,7 +107,8 @@ def _year_filter(year: int) -> str:
 
 
 def _insert_marts(client: MartsWarehouseClient) -> None:
-    for year in _trading_years(client):
+    years = _trading_years(client)
+    for year in years:
         date_filter = _year_filter(year)
         client.command(
             f"""
@@ -90,32 +148,8 @@ def _insert_marts(client: MartsWarehouseClient) -> None:
             GROUP BY instrument_key, trade_date
             """
         )
-    client.command(
-        f"""
-        INSERT INTO {_INSTRUMENT_TABLE}
-        SELECT
-            instrument_key,
-            any(source_dataset) AS source_dataset,
-            any(category) AS category,
-            any(symbol) AS symbol,
-            min(trade_date) AS first_date,
-            max(trade_date) AS last_date,
-            argMin(open, trade_date) AS first_open,
-            argMax(close, trade_date) AS last_close,
-            CAST(
-                (argMax(close, trade_date) - argMin(open, trade_date))
-                    / argMin(open, trade_date) * 100,
-                'Decimal(18, 8)'
-            ) AS period_return_pct,
-            toUInt32(count()) AS trading_days,
-            sum(volume) AS total_volume,
-            max(high) AS highest_price,
-            min(low) AS lowest_price,
-            now64(6, 'UTC') AS generated_at
-        FROM {_FACT_TABLE} FINAL
-        GROUP BY instrument_key
-        """
-    )
+    if years:
+        _insert_instrument_mart(client, years)
 
 
 def refresh_marts(client: MartsWarehouseClient) -> tuple[str, ...]:

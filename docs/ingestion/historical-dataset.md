@@ -115,6 +115,9 @@ The exchange dimension is known only for the NASDAQ/NYSE source categories;
 delisted records are not assigned an inferred exchange.
 ClickHouse facts and daily marts are partitioned by year to keep local insert
 batches within ClickHouse's partition and part-count limits.
+Mart refresh discovers years without `FINAL`, then applies `FINAL` within each
+year when aggregating daily and instrument metrics. Instrument summaries are
+combined across years, avoiding a full-table `FINAL` scan.
 
 The active ClickHouse data model uses Core and Marts. The Silver loader writes
 directly to Core without a staging-bar copy. Replay checkpoints are operational
