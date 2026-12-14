@@ -82,6 +82,29 @@ def test_spark_silver_validates_deduplicates_and_is_replay_safe(
     assert len(silver_files(lake_root)) == 1
 
 
+def test_spark_silver_records_short_rows_as_row_width_issues(
+    spark_session,
+    tmp_path: Path,
+) -> None:
+    raw_root = tmp_path / "raw"
+    _write_rows(
+        raw_root / "nasdaq" / "ABC.csv",
+        [
+            ("02-01-2020", "9", "10", "100", "12", "11", "10.5"),
+            ("03-01-2020", "9", "10", "100"),
+        ],
+    )
+    lake_root = tmp_path / "lake"
+    BronzeParquetIngestor(root=lake_root).ingest(discover_dataset(raw_root))
+
+    report = SparkSilverTransformer(spark_session, root=lake_root).transform()
+
+    assert report.rows_processed == 2
+    assert report.rows_written == 1
+    assert report.invalid_rows == 1
+    assert report.quality_issues["row_width"] == 1
+
+
 def test_spark_silver_logs_input_progress(caplog, tmp_path: Path) -> None:
     source = tmp_path / "raw" / "nasdaq" / "ABC.csv"
     source.parent.mkdir(parents=True)

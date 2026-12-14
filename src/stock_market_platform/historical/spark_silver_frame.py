@@ -75,7 +75,7 @@ def build_silver_frame(
         source_name = resolved.get(field)
         if source_name is None:
             return F.lit(None).cast("string")
-        return F.trim(F.col("source_values").getItem(value_index[source_name]))
+        return F.trim(F.get(F.col("source_values"), value_index[source_name]))
 
     frame = bronze.select(
         "source_dataset",
