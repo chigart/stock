@@ -1,3 +1,7 @@
+{
+	metrics
+}
+
 {$API_DOMAIN} {
 	log {
 		output stdout
@@ -15,4 +19,8 @@
 			read_timeout 60s
 		}
 	}
+}
+
+:9180 {
+	metrics
 }

@@ -1,0 +1,96 @@
+groups:
+  - name: production-availability
+    rules:
+      - alert: ProductionTargetUnavailable
+        expr: up{job=~"alertmanager|api|caddy|clickhouse|postgresql|host|containers"} == 0
+        for: 3m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Production monitoring target {{ $labels.job }} is unavailable"
+          description: "Prometheus has failed to scrape this production target for at least 3 minutes."
+
+      - alert: ProductionApiErrorRateHigh
+        expr: sum(rate(stock_api_requests_total{status=~"5.."}[5m])) / clamp_min(sum(rate(stock_api_requests_total[5m])), 1) > 0.05
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Production API 5xx rate is above 5%"
+          description: "Review API and database logs; the threshold has been exceeded for 5 minutes."
+
+      - alert: ProductionApiLatencyHigh
+        expr: histogram_quantile(0.95, sum by (le) (rate(stock_api_request_duration_seconds_bucket[5m]))) > 1
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Production API p95 latency is above 1 second"
+          description: "Review API request, PostgreSQL, and ClickHouse latency."
+
+      - alert: ProductionAlertDeliveryFailed
+        expr: increase(prometheus_notifications_errors_total[5m]) > 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Prometheus could not deliver one or more alerts"
+          description: "Check Alertmanager health, SMTP configuration, and the notification receiver."
+
+  - name: production-resources
+    rules:
+      - alert: ProductionHostMemoryHigh
+        expr: 1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes > 0.9
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Production host memory usage is above 90%"
+          description: "Review container memory usage before increasing service limits."
+
+      - alert: ProductionHostCpuHigh
+        expr: 1 - avg(rate(node_cpu_seconds_total{mode="idle"}[5m])) > 0.9
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Production host CPU usage is above 90%"
+          description: "Inspect the production workload and service logs."
+
+      - alert: ProductionHostDiskLow
+        expr: node_filesystem_avail_bytes{mountpoint="/"} / node_filesystem_size_bytes{mountpoint="/"} < 0.15
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Production host root filesystem has less than 15% free space"
+          description: "Check database, Gold dataset, Docker, and log usage before disk exhaustion."
+
+      - alert: ProductionContainerMemoryHigh
+        expr: sum by (name) (container_memory_working_set_bytes{name!=""}) / 1024^3 > 1
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Container {{ $labels.name }} memory exceeds 1 GiB"
+          description: "Check the service limit and host memory pressure."
+
+  - name: production-databases
+    rules:
+      - alert: ProductionPostgresConnectionsHigh
+        expr: pg_stat_activity_count / pg_settings_max_connections > 0.8
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Production PostgreSQL connections exceed 80% of capacity"
+          description: "Review connection reuse and application pool configuration."
+
+      - alert: ProductionClickHouseSelectFailures
+        expr: rate(ClickHouseProfileEvents_FailedSelectQuery[5m]) > 0
+        for: 3m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Production ClickHouse reports failed SELECT queries"
+          description: "Inspect ClickHouse logs and analytical API errors."

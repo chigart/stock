@@ -1,5 +1,7 @@
 # Stock market data platform
 
+https://stock.chigart.workers.dev/
+
 A local financial market data platform and trading simulator. The repository
 provides a Docker Compose infrastructure foundation with Kafka, ClickHouse,
 and PostgreSQL, plus a Python CLI for synthetic event production, Kafka

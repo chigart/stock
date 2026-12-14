@@ -208,6 +208,14 @@ reserved for transactional application state, while ClickHouse is intended
 for analytical workloads. They are not interchangeable stores for the same
 workload.
 
+The production VPS has a separate, private Prometheus/Grafana monitoring
+stack. It scrapes FastAPI, Caddy, PostgreSQL, ClickHouse, host, and container
+metrics, and sends configured alerts through Alertmanager. Production backups
+are manually invoked: PostgreSQL dumps, ClickHouse Core/Marts exports, and
+versioned Gold Parquet releases are checksum-verified and transferred to the
+operator's local PC over SSH. No backup schedule or automatic off-site transfer
+is configured.
+
 ## Local deployment
 
 Docker Compose runs the services on a project bridge network and stores their

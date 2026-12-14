@@ -1,3 +1,4 @@
+# Grafana datasource provisioning, not a Prometheus server configuration.
 apiVersion: 1
 
 datasources:
