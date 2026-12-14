@@ -80,6 +80,14 @@ def test_production_monitoring_ports_and_resource_limits_are_private() -> None:
 
     grafana = _service_block(configuration, "grafana")
     assert '127.0.0.1:${GRAFANA_PORT:-3000}:3000' in grafana
+    assert "      - grafana-access\n      - monitoring" in grafana
+    assert re.search(
+        r"(?m)^  grafana-access:\n"
+        r"    name: stock-simulator-grafana-access\n"
+        r"    driver: bridge\n"
+        r"    internal: false$",
+        configuration,
+    )
     memory_limits = [
         int(value)
         for value in re.findall(r"^\s+mem_limit: (\d+)m$", configuration, re.M)

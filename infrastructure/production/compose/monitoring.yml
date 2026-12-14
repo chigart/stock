@@ -70,6 +70,7 @@ services:
       - /opt/stock-simulator/config/monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
       - /opt/stock-simulator/config/monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
     networks:
+      - grafana-access
       - monitoring
     security_opt:
       - no-new-privileges:true
@@ -158,6 +159,10 @@ services:
         max-file: "3"
 
 networks:
+  grafana-access:
+    name: stock-simulator-grafana-access
+    driver: bridge
+    internal: false
   monitoring:
     name: stock-simulator-monitoring
     driver: bridge
