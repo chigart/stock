@@ -47,6 +47,7 @@ def test_refresh_marts_writes_clickhouse_products_from_core() -> None:
     assert "average_intraday_return_pct" in client.commands[0]
     assert "sum(close * volume) AS dollar_volume" in client.commands[1]
     assert "period_return_pct" in client.commands[4]
+    assert "argMin(year_first_open, year_first_date)" in client.commands[4]
     assert all(
         "trade_date < toDate('2021-01-01')" in command
         for command in (client.commands[0], client.commands[1], client.commands[4])

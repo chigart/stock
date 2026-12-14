@@ -55,10 +55,10 @@ def _insert_instrument_mart(
                 any(source_dataset) AS source_dataset,
                 any(category) AS category,
                 any(symbol) AS symbol,
-                min(trade_date) AS first_date,
-                max(trade_date) AS last_date,
-                argMin(open, trade_date) AS first_open,
-                argMax(close, trade_date) AS last_close,
+                min(trade_date) AS year_first_date,
+                max(trade_date) AS year_last_date,
+                argMin(open, trade_date) AS year_first_open,
+                argMax(close, trade_date) AS year_last_close,
                 count() AS trading_days,
                 sum(volume) AS total_volume,
                 max(high) AS highest_price,
@@ -77,13 +77,15 @@ def _insert_instrument_mart(
             any(source_dataset) AS source_dataset,
             any(category) AS category,
             any(symbol) AS symbol,
-            min(first_date) AS first_date,
-            max(last_date) AS last_date,
-            argMin(first_open, first_date) AS first_open,
-            argMax(last_close, last_date) AS last_close,
+            min(year_first_date) AS first_date,
+            max(year_last_date) AS last_date,
+            argMin(year_first_open, year_first_date) AS first_open,
+            argMax(year_last_close, year_last_date) AS last_close,
             CAST(
-                (argMax(last_close, last_date) - argMin(first_open, first_date))
-                    / argMin(first_open, first_date) * 100,
+                (
+                    argMax(year_last_close, year_last_date)
+                    - argMin(year_first_open, year_first_date)
+                ) / argMin(year_first_open, year_first_date) * 100,
                 'Decimal(18, 8)'
             ) AS period_return_pct,
             toUInt32(sum(trading_days)) AS trading_days,
