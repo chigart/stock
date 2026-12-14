@@ -125,6 +125,26 @@ def test_market_product_marks_symbol_filter_as_not_applied(tmp_path: Path) -> No
     assert manifest["datasets"][0]["filters"]["symbol_filter_applied"] is False
 
 
+def test_yearly_gold_tables_finalize_each_partition(tmp_path: Path) -> None:
+    client = _FakeGoldClient()
+
+    export_gold_datasets(
+        client,
+        root=tmp_path / "lake",
+        products=(
+            "daily_trading_volume",
+            "game_daily_bars",
+            "instrument_performance",
+        ),
+    )
+
+    assert all(
+        "SETTINGS do_not_merge_across_partitions_select_final = 1" in query
+        for query, _ in client.queries[:2]
+    )
+    assert "do_not_merge_across_partitions_select_final" not in client.queries[2][0]
+
+
 def test_gold_export_rejects_reversed_date_range(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="start_date"):
         export_gold_datasets(

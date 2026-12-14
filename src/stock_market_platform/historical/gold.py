@@ -39,6 +39,7 @@ class _GoldProduct:
     date_filter: str
     metric_semantics: str
     supports_symbols: bool = True
+    yearly_partitioned: bool = False
 
 
 def _schema(
@@ -76,6 +77,7 @@ _PRODUCTS = {
         date_filter="trade_date",
         metric_semantics="One row per source, category, and session date.",
         supports_symbols=False,
+        yearly_partitioned=True,
     ),
     "instrument_performance": _GoldProduct(
         name="instrument_performance",
@@ -121,6 +123,7 @@ _PRODUCTS = {
         order_by="instrument_key, trade_date",
         date_filter="trade_date",
         metric_semantics="One row per source-qualified instrument and session date.",
+        yearly_partitioned=True,
     ),
     "game_daily_bars": _GoldProduct(
         name="game_daily_bars",
@@ -148,6 +151,7 @@ _PRODUCTS = {
         metric_semantics=(
             "Validated daily bars at source-qualified instrument and session grain."
         ),
+        yearly_partitioned=True,
     ),
 }
 
@@ -223,6 +227,8 @@ def _product_query(
         f"SELECT {fields} FROM {product.table} FINAL "
         f"WHERE {' AND '.join(conditions)} ORDER BY {product.order_by}"
     )
+    if product.yearly_partitioned:
+        query += " SETTINGS do_not_merge_across_partitions_select_final = 1"
     return query, parameters, applied
 
 
