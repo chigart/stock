@@ -2,15 +2,15 @@
 
 import hashlib
 import json
-from collections import defaultdict
+from bisect import bisect_left
 from collections.abc import Mapping
 from datetime import date, timedelta
 from functools import lru_cache
 from pathlib import Path
+from threading import RLock
 from types import MappingProxyType
 
 import pyarrow as pa
-import pyarrow.dataset as ds
 import pyarrow.parquet as pq
 
 from stock_market_platform.simulator.models import (
@@ -23,6 +23,8 @@ from stock_market_platform.simulator.models import (
 GOLD_MANIFEST_VERSION = 1
 GOLD_SCHEMA_VERSION = "1.0"
 PRE_SESSION_LOOKBACK_DAYS = 30
+_DATASET_CACHE_LOCK = RLock()
+_MARKET_DATA_SCAN_BATCH_SIZE = 4_096
 _EXPECTED_SCHEMA = pa.schema(
     [
         pa.field("trade_date", pa.date32(), nullable=False),
@@ -54,24 +56,20 @@ class HistoricalMarketData:
     def __init__(
         self,
         instruments: Mapping[str, Instrument],
-        bars: Mapping[tuple[str, date], DailyBar],
+        bars_by_date: Mapping[date, Mapping[str, DailyBar]],
         sessions: tuple[date, ...],
     ) -> None:
         self.instruments = MappingProxyType(dict(instruments))
         self.sessions = sessions
-        self._bars = MappingProxyType(dict(bars))
-        bars_by_date: dict[date, dict[str, DailyBar]] = defaultdict(dict)
-        for (instrument_key, trade_date), bar in bars.items():
-            bars_by_date[trade_date][instrument_key] = bar
         self._bars_by_date = MappingProxyType(
             {
-                trade_date: MappingProxyType(session_bars)
+                trade_date: MappingProxyType(dict(session_bars))
                 for trade_date, session_bars in bars_by_date.items()
             }
         )
 
     def bar_for(self, instrument_key: str, trade_date: date) -> DailyBar | None:
-        return self._bars.get((instrument_key, trade_date))
+        return self._bars_by_date.get(trade_date, {}).get(instrument_key)
 
     def bars_on(self, trade_date: date) -> Mapping[str, DailyBar]:
         return self._bars_by_date.get(trade_date, MappingProxyType({}))
@@ -216,21 +214,48 @@ def load_gold_market_data(
     rows_written = entry.get("rows_written")
     if not isinstance(checksum, str) or not isinstance(rows_written, int):
         raise ValueError("Gold dataset entry has invalid file metadata")
-    return _load_gold_market_data_cached(
-        str(path),
-        instrument_keys,
-        start_date,
-        end_date,
-        history_start_date,
-        checksum,
-        rows_written,
-        allow_missing_coverage,
-        _dataset_cache_identity(path),
-    )
+    with _DATASET_CACHE_LOCK:
+        return _load_gold_market_data_cached(
+            str(path),
+            instrument_keys,
+            start_date,
+            end_date,
+            history_start_date,
+            checksum,
+            rows_written,
+            allow_missing_coverage,
+            _dataset_cache_identity(path),
+        )
+
+
+def _market_data_row_groups(
+        parquet_file: pq.ParquetFile,
+        instrument_keys: tuple[str, ...],
+        start_date: date,
+        end_date: date,
+) -> tuple[int, ...]:
+        requested_keys = tuple(sorted(instrument_keys))
+        key_column = parquet_file.schema_arrow.get_field_index("instrument_key")
+        date_column = parquet_file.schema_arrow.get_field_index("trade_date")
+        row_groups: list[int] = []
+        for index in range(parquet_file.metadata.num_row_groups):
+            group = parquet_file.metadata.row_group(index)
+            key_stats = group.column(key_column).statistics
+            if key_stats is not None and key_stats.has_min_max:
+                position = bisect_left(requested_keys, key_stats.min)
+                if position == len(requested_keys) or requested_keys[position] > key_stats.max:
+                    continue
+            date_stats = group.column(date_column).statistics
+            if date_stats is not None and date_stats.has_min_max and (
+                date_stats.max < start_date or date_stats.min > end_date
+            ):
+                continue
+            row_groups.append(index)
+        return tuple(row_groups)
 
 
 # File identity changes invalidate the bounded cache after a dataset replacement.
-@lru_cache(maxsize=2)
+@lru_cache(maxsize=1)
 def _load_gold_market_data_cached(
     dataset_file: str,
     instrument_keys: tuple[str, ...],
@@ -248,72 +273,66 @@ def _load_gold_market_data_cached(
         {"sha256": checksum, "rows_written": rows_written},
     )
     requested = set(instrument_keys)
+    row_groups = _market_data_row_groups(
+        parquet_file,
+        instrument_keys,
+        history_start_date,
+        end_date,
+    )
+
+    instruments: dict[str, Instrument] = {}
+    bars_by_date: dict[date, dict[str, DailyBar]] = {}
+    in_range_counts = dict.fromkeys(instrument_keys, 0)
     try:
-        market_dataset = ds.dataset(path, format="parquet")
-        available_instruments = set(
-            parquet_file.read(columns=["instrument_key"])
-            .column("instrument_key")
-            .unique()
-            .to_pylist()
-        )
-        table = market_dataset.to_table(
+        for batch in parquet_file.iter_batches(
+            batch_size=_MARKET_DATA_SCAN_BATCH_SIZE,
             columns=_EXPECTED_SCHEMA.names,
-            filter=(
-                (
-                    ds.field("trade_date")
-                    >= pa.scalar(history_start_date, type=pa.date32())
+            row_groups=row_groups,
+            use_threads=False,
+        ):
+            for row in batch.to_pylist():
+                key = row["instrument_key"]
+                trade_date = row["trade_date"]
+                if key not in requested or not history_start_date <= trade_date <= end_date:
+                    continue
+                instrument = Instrument(
+                    instrument_key=key,
+                    source_dataset=row["source_dataset"],
+                    category=row["category"],
+                    symbol=row["symbol"],
                 )
-                & (ds.field("trade_date") <= pa.scalar(end_date, type=pa.date32()))
-                & ds.field("instrument_key").isin(list(instrument_keys))
-            ),
-        )
+                previous = instruments.setdefault(key, instrument)
+                if previous != instrument:
+                    raise ValueError(f"Inconsistent instrument metadata for {key}")
+                adjusted_close = row["adjusted_close"]
+                if adjusted_close is not None and adjusted_close <= 0:
+                    raise ValueError(
+                        f"Invalid adjusted_close for {key} on {trade_date}"
+                    )
+                bar = DailyBar(
+                    trade_date=trade_date,
+                    instrument_key=key,
+                    open=row["open"],
+                    high=row["high"],
+                    low=row["low"],
+                    close=row["close"],
+                    volume=row["volume"],
+                )
+                session_bars = bars_by_date.setdefault(trade_date, {})
+                if key in session_bars:
+                    raise ValueError(
+                        f"Ambiguous duplicate daily bars for {key} on {trade_date}"
+                    )
+                session_bars[key] = bar
+                if start_date <= trade_date <= end_date:
+                    in_range_counts[key] += 1
     except (OSError, pa.ArrowException) as error:
         raise ValueError(f"Cannot read Gold dataset {path}: {error}") from error
 
-    instruments: dict[str, Instrument] = {}
-    bars: dict[tuple[str, date], DailyBar] = {}
-    in_range_counts = dict.fromkeys(instrument_keys, 0)
-    for row in table.to_pylist():
-        key = row["instrument_key"]
-        if key not in requested:
-            continue
-        instrument = Instrument(
-            instrument_key=key,
-            source_dataset=row["source_dataset"],
-            category=row["category"],
-            symbol=row["symbol"],
-        )
-        previous = instruments.setdefault(key, instrument)
-        if previous != instrument:
-            raise ValueError(f"Inconsistent instrument metadata for {key}")
-        trade_date = row["trade_date"]
-        adjusted_close = row["adjusted_close"]
-        if adjusted_close is not None and adjusted_close <= 0:
-            raise ValueError(
-                f"Invalid adjusted_close for {key} on {trade_date}"
-            )
-        bar = DailyBar(
-            trade_date=trade_date,
-            instrument_key=key,
-            open=row["open"],
-            high=row["high"],
-            low=row["low"],
-            close=row["close"],
-            volume=row["volume"],
-        )
-        bar_key = (key, trade_date)
-        if bar_key in bars:
-            raise ValueError(
-                f"Ambiguous duplicate daily bars for {key} on {trade_date}"
-            )
-        bars[bar_key] = bar
-        if start_date <= trade_date <= end_date:
-            in_range_counts[key] += 1
-
-    missing_instruments = sorted(requested - available_instruments)
-    if missing_instruments:
+    missing_instruments = sorted(requested - instruments.keys())
+    if missing_instruments and not allow_missing_coverage:
         raise ValueError(
-            "Instruments are unavailable in the Gold dataset: "
+            "Instruments are unavailable in the Gold dataset or requested range: "
             + ", ".join(missing_instruments)
         )
     without_coverage = sorted(
@@ -330,10 +349,10 @@ def _load_gold_market_data_cached(
             for key, instrument in instruments.items()
             if in_range_counts[key] > 0
         }
-    sessions = tuple(sorted({trade_date for _, trade_date in bars}))
+    sessions = tuple(sorted(bars_by_date))
     if not sessions:
         raise ValueError("Gold dataset has no market sessions in the requested range")
-    return HistoricalMarketData(instruments, bars, sessions)
+    return HistoricalMarketData(instruments, bars_by_date, sessions)
 
 
 def inspect_gold_dataset(
@@ -350,13 +369,14 @@ def inspect_gold_dataset(
     rows_written = entry.get("rows_written")
     if not isinstance(checksum, str) or not isinstance(rows_written, int):
         raise ValueError("Gold dataset entry has invalid file metadata")
-    return _inspect_gold_dataset_cached(
-        str(path),
-        str(entry["relative_path"]),
-        checksum,
-        rows_written,
-        _dataset_cache_identity(path),
-    )
+    with _DATASET_CACHE_LOCK:
+        return _inspect_gold_dataset_cached(
+            str(path),
+            str(entry["relative_path"]),
+            checksum,
+            rows_written,
+            _dataset_cache_identity(path),
+        )
 
 
 @lru_cache(maxsize=2)
@@ -372,12 +392,12 @@ def _inspect_gold_dataset_cached(
         path,
         {"sha256": checksum, "rows_written": rows_written},
     )
-    instruments: dict[str, Instrument] = {}
+    instrument_metadata: dict[str, tuple[str, str, str]] = {}
     first_dates: dict[str, date] = {}
     last_dates: dict[str, date] = {}
     sessions: set[date] = set()
     for batch in parquet_file.iter_batches(
-        batch_size=65_536,
+        batch_size=_MARKET_DATA_SCAN_BATCH_SIZE,
         columns=(
             "trade_date",
             "instrument_key",
@@ -385,21 +405,20 @@ def _inspect_gold_dataset_cached(
             "symbol",
             "category",
         ),
-        use_threads=True,
+        use_threads=False,
     ):
         for row in batch.to_pylist():
             key = row["instrument_key"]
             trade_date = row["trade_date"]
             if not isinstance(trade_date, date):
                 raise ValueError("Gold game_daily_bars row has invalid trade_date")
-            instrument = Instrument(
-                instrument_key=key,
-                source_dataset=row["source_dataset"],
-                category=row["category"],
-                symbol=row["symbol"],
+            metadata = (
+                row["source_dataset"],
+                row["category"],
+                row["symbol"],
             )
-            previous = instruments.setdefault(key, instrument)
-            if previous != instrument:
+            previous = instrument_metadata.setdefault(key, metadata)
+            if previous != metadata:
                 raise ValueError(f"Inconsistent instrument metadata for {key}")
             first_dates[key] = min(first_dates.get(key, trade_date), trade_date)
             last_dates[key] = max(last_dates.get(key, trade_date), trade_date)
@@ -414,10 +433,15 @@ def _inspect_gold_dataset_cached(
         session_count=len(sessions),
         instruments=tuple(
             InstrumentCoverage(
-                instrument=instruments[key],
+                instrument=Instrument(
+                    instrument_key=key,
+                    source_dataset=instrument_metadata[key][0],
+                    category=instrument_metadata[key][1],
+                    symbol=instrument_metadata[key][2],
+                ),
                 first_date=first_dates[key],
                 last_date=last_dates[key],
             )
-            for key in sorted(instruments)
+            for key in sorted(instrument_metadata)
         ),
     )

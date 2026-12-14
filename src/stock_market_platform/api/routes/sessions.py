@@ -1,5 +1,6 @@
 """Historical dataset and simulation lifecycle routes."""
 
+import hashlib
 from datetime import date
 from decimal import Decimal
 from typing import Any, Literal
@@ -81,6 +82,31 @@ _QUICK_START_PRESETS = {
     ),
 }
 _DEFAULT_STARTING_CASH = Decimal("100000")
+_MAX_QUICK_START_INSTRUMENTS = 100
+
+
+def _select_quick_start_instrument_keys(
+    instrument_keys: tuple[str, ...],
+) -> tuple[str, ...]:
+    return tuple(
+        sorted(
+            instrument_keys,
+            key=lambda key: hashlib.sha256(key.encode("utf-8")).digest(),
+        )[:_MAX_QUICK_START_INSTRUMENTS]
+    )
+
+
+def _quick_start_instrument_keys(
+    inspection: DatasetInspection,
+    start_date: date,
+    end_date: date,
+) -> tuple[str, ...]:
+    eligible_keys = sorted(
+        coverage.instrument.instrument_key
+        for coverage in inspection.instruments
+        if coverage.first_date <= end_date and coverage.last_date >= start_date
+    )
+    return _select_quick_start_instrument_keys(tuple(eligible_keys))
 
 
 @router.get(
@@ -291,13 +317,8 @@ def quick_start_session(
         preset = presets.get(body.preset_id)
         if preset is None:
             raise ValueError("The selected historical period is not available")
-        instrument_keys = tuple(
-            coverage.instrument.instrument_key
-            for coverage in inspection.instruments
-            if (
-                coverage.first_date <= preset.end_date
-                and coverage.last_date >= preset.start_date
-            )
+        instrument_keys = _quick_start_instrument_keys(
+            inspection, preset.start_date, preset.end_date
         )
         market_data = load_gold_market_data(
             request.app.state.settings.data_lake_root,
@@ -480,7 +501,7 @@ def list_sessions(
                 status=engine.status.value,
                 current_date=engine.current_date,
                 config=engine.config,
-                instruments=engine.instruments,
+                instruments=list(engine.instruments),
                 simulation_available=True,
                 version=row.version,
                 created_at=row.created_at,

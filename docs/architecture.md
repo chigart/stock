@@ -164,12 +164,15 @@ The React frontend uses the versioned API and does not calculate authoritative
 financial values.
 
 The simulator frontend provides a one-request quick start with a default
-portfolio, all tickers covered by a supported historical era, and an
-immediately running game. It keeps core play controls and price context
-together, while advanced logs remain secondary. Gold inspection and market-data
-objects use a bounded process-local cache keyed by file identity; pinned
-manifest checks and full checksum/schema/row validation on cache misses remain
-in force.
+portfolio, up to 100 tickers deterministically selected from a supported
+historical era, and an immediately running game. It keeps core play controls
+and price context together, while advanced logs remain secondary. Gold
+inspection and market-data objects use a bounded process-local cache keyed by
+file identity. Market-data scans prune Parquet row groups with key/date
+statistics, read remaining rows in bounded batches, and keep a single
+per-session bar index; only the latest selection is retained in the loader
+cache. Cache misses are serialized per API process, and pinned manifest checks
+plus full checksum/schema/row validation remain in force.
 
 ## Historical batch data flow
 

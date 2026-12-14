@@ -96,16 +96,18 @@ dataset without deleting the old records.
 The quick-start options endpoint exposes only built-in eras fully covered by
 the current Gold dataset: the dot-com bubble (2000-03-10–2002-10-09), global
 financial crisis (2007-10-09–2009-03-09), and COVID-19 crash
-(2020-02-19–2020-08-03). One quick-start request selects every instrument with
-bars during that era, reuses the user's earliest portfolio or creates a
-$100,000 starter portfolio, starts the simulation, and advances to the first
-observed market session. Portfolio selection remains optional.
+(2020-02-19–2020-08-03). A quick-start selects up to 100 eligible instruments
+in a stable SHA-256 order, keeping the in-memory simulation bounded for large
+Gold exports. It reuses the user's earliest portfolio or creates a $100,000
+starter portfolio, starts the simulation, and advances to the first observed
+market session. Portfolio selection remains optional.
 
 Gold inspection and parsed market bars are cached in a bounded process-local
 cache keyed by the dataset file's identity and manifest metadata. File
 replacement invalidates cached content; session recovery still verifies the
 pinned manifest version, and cache misses still perform the full SHA-256 and
-Parquet schema/row-count checks.
+Parquet schema/row-count checks. Dataset cache misses are serialized within an
+API process to avoid duplicate large scans under concurrent requests.
 
 Orders intentionally remain pending until the next observed market session.
 They execute at that session's opening price; the UI explains the scheduled

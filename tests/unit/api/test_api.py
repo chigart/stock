@@ -11,6 +11,9 @@ from stock_market_platform.api.app import create_app
 from stock_market_platform.api.config import ApiSettings
 from stock_market_platform.api.database import create_session_factory
 from stock_market_platform.api.models import Base
+from stock_market_platform.api.routes.sessions import (
+    _select_quick_start_instrument_keys,
+)
 from tests.unit.simulator.conftest import make_bar, write_gold
 
 
@@ -57,6 +60,16 @@ def _register_and_login(client: TestClient, email: str) -> str:
     )
     assert response.status_code == 200
     return response.json()["access_token"]
+
+
+def test_quick_start_instrument_selection_is_capped_and_stable() -> None:
+    instrument_keys = tuple(f"key-{index:04d}" for index in range(150))
+
+    selected = _select_quick_start_instrument_keys(instrument_keys)
+
+    assert len(selected) == 100
+    assert selected == _select_quick_start_instrument_keys(instrument_keys)
+    assert set(selected) <= set(instrument_keys)
 
 
 def test_opaque_token_logout_and_portfolio_ownership(tmp_path) -> None:

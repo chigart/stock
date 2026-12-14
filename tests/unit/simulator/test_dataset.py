@@ -8,14 +8,20 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
-from stock_market_platform.simulator.dataset import load_gold_market_data
+import stock_market_platform.simulator.dataset as dataset_module
+from stock_market_platform.simulator.dataset import (
+    _market_data_row_groups,
+    load_gold_market_data,
+)
 from tests.unit.simulator.conftest import make_bar
 
 
 def test_load_gold_market_data_validates_and_indexes_selected_bars(
     tmp_path: Path,
     gold_writer,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setattr(dataset_module, "_MARKET_DATA_SCAN_BATCH_SIZE", 1)
     gold_writer(
         tmp_path,
         [
@@ -122,3 +128,27 @@ def test_load_gold_rejects_schema_mismatch(tmp_path: Path, gold_writer) -> None:
             start_date=date(2020, 1, 2),
             end_date=date(2020, 1, 2),
         )
+
+
+def test_market_data_row_groups_prune_unmatched_keys_and_dates(
+    tmp_path: Path,
+    gold_writer,
+) -> None:
+    dataset = gold_writer(
+        tmp_path,
+        [
+            make_bar("key-a", date(2000, 1, 3)),
+            make_bar("key-b", date(2020, 1, 2)),
+            make_bar("key-c", date(2022, 1, 3)),
+        ],
+    )
+    pq.write_table(pq.read_table(dataset), dataset, row_group_size=1)
+
+    row_groups = _market_data_row_groups(
+        pq.ParquetFile(dataset),
+        ("key-b", "key-c"),
+        date(2019, 1, 1),
+        date(2021, 1, 1),
+    )
+
+    assert row_groups == (1,)

@@ -185,7 +185,7 @@ export function DashboardPage() {
                 <h3>{preset.title}</h3>
                 <p>{preset.description}</p>
                 <div className="scenario-card-bottom">
-                  <span>All available tickers included</span>
+                  <span>Up to 100 tickers selected deterministically</span>
                   <button
                     className="button button-secondary button-small"
                     disabled={Boolean(busyPreset)}
