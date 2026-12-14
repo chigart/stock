@@ -228,6 +228,48 @@ def load_gold_market_data(
         )
 
 
+def rank_gold_instruments_by_volume(
+    gold_root: Path,
+    *,
+    instrument_keys: tuple[str, ...],
+    start_date: date,
+    end_date: date,
+    dataset_path: str | None = None,
+) -> tuple[str, ...]:
+    """Rank instruments by observed share volume within a date range."""
+    if start_date > end_date:
+        raise ValueError("start_date must be on or before end_date")
+    if not instrument_keys or any(not key for key in instrument_keys):
+        raise ValueError("instrument_keys must contain non-empty values")
+    if len(set(instrument_keys)) != len(instrument_keys):
+        raise ValueError("instrument_keys must be unique")
+
+    resolved_root = gold_root.expanduser().resolve()
+    manifest = _read_manifest(resolved_root)
+    entry = _select_entry(manifest, dataset_path)
+    path = _resolve_dataset_path(resolved_root, entry.get("relative_path"))
+    parquet_file = _verify_dataset_file(path, entry)
+    row_groups = _market_data_row_groups(
+        parquet_file, instrument_keys, start_date, end_date
+    )
+    requested = set(instrument_keys)
+    volumes: dict[str, int] = {}
+    for batch in parquet_file.iter_batches(
+        batch_size=_MARKET_DATA_SCAN_BATCH_SIZE,
+        columns=("trade_date", "instrument_key", "volume"),
+        row_groups=row_groups,
+        use_threads=False,
+    ):
+        for row in batch.to_pylist():
+            key = row["instrument_key"]
+            if (
+                key in requested
+                and start_date <= row["trade_date"] <= end_date
+            ):
+                volumes[key] = volumes.get(key, 0) + int(row["volume"])
+    return tuple(sorted(volumes, key=lambda key: (-volumes[key], key)))
+
+
 def _market_data_row_groups(
         parquet_file: pq.ParquetFile,
         instrument_keys: tuple[str, ...],

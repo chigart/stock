@@ -1,8 +1,8 @@
 """Historical dataset and simulation lifecycle routes."""
 
-import hashlib
 from datetime import date
 from decimal import Decimal
+from pathlib import Path
 from typing import Any, Literal
 from uuid import UUID
 
@@ -48,6 +48,7 @@ from stock_market_platform.simulator.dataset import (
     HistoricalMarketData,
     load_gold_market_data,
     pre_session_history_start,
+    rank_gold_instruments_by_volume,
 )
 from stock_market_platform.simulator.engine import (
     HistoricalSimulation,
@@ -86,27 +87,32 @@ _MAX_QUICK_START_INSTRUMENTS = 100
 
 
 def _select_quick_start_instrument_keys(
-    instrument_keys: tuple[str, ...],
+    ranked_instrument_keys: tuple[str, ...],
 ) -> tuple[str, ...]:
-    return tuple(
-        sorted(
-            instrument_keys,
-            key=lambda key: hashlib.sha256(key.encode("utf-8")).digest(),
-        )[:_MAX_QUICK_START_INSTRUMENTS]
-    )
+    return ranked_instrument_keys[:_MAX_QUICK_START_INSTRUMENTS]
 
 
 def _quick_start_instrument_keys(
     inspection: DatasetInspection,
     start_date: date,
     end_date: date,
+    data_lake_root: Path,
 ) -> tuple[str, ...]:
     eligible_keys = sorted(
         coverage.instrument.instrument_key
         for coverage in inspection.instruments
         if coverage.first_date <= end_date and coverage.last_date >= start_date
     )
-    return _select_quick_start_instrument_keys(tuple(eligible_keys))
+    if not eligible_keys:
+        return ()
+    ranked_keys = rank_gold_instruments_by_volume(
+        data_lake_root,
+        instrument_keys=tuple(eligible_keys),
+        start_date=start_date,
+        end_date=end_date,
+        dataset_path=inspection.dataset_path,
+    )
+    return _select_quick_start_instrument_keys(ranked_keys)
 
 
 @router.get(
@@ -318,7 +324,10 @@ def quick_start_session(
         if preset is None:
             raise ValueError("The selected historical period is not available")
         instrument_keys = _quick_start_instrument_keys(
-            inspection, preset.start_date, preset.end_date
+            inspection,
+            preset.start_date,
+            preset.end_date,
+            request.app.state.settings.data_lake_root,
         )
         market_data = load_gold_market_data(
             request.app.state.settings.data_lake_root,

@@ -164,9 +164,11 @@ The React frontend uses the versioned API and does not calculate authoritative
 financial values.
 
 The simulator frontend provides a one-request quick start with a default
-portfolio, up to 100 tickers deterministically selected from a supported
+portfolio, up to 100 tickers ranked by observed share volume in the selected
 historical era, and an immediately running game. It keeps core play controls
-and price context together, while advanced logs remain secondary. Gold
+and price context together, while advanced logs remain secondary. The game
+chart shows daily OHLC candlesticks for the latest 30 calendar days of
+observed bars. Gold
 inspection and market-data objects use a bounded process-local cache keyed by
 file identity. Market-data scans prune Parquet row groups with key/date
 statistics, read remaining rows in bounded batches, and keep a single

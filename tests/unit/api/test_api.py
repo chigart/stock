@@ -62,14 +62,13 @@ def _register_and_login(client: TestClient, email: str) -> str:
     return response.json()["access_token"]
 
 
-def test_quick_start_instrument_selection_is_capped_and_stable() -> None:
+def test_quick_start_instrument_selection_is_capped_in_activity_order() -> None:
     instrument_keys = tuple(f"key-{index:04d}" for index in range(150))
 
     selected = _select_quick_start_instrument_keys(instrument_keys)
 
     assert len(selected) == 100
-    assert selected == _select_quick_start_instrument_keys(instrument_keys)
-    assert set(selected) <= set(instrument_keys)
+    assert selected == instrument_keys[:100]
 
 
 def test_opaque_token_logout_and_portfolio_ownership(tmp_path) -> None:
@@ -416,6 +415,8 @@ def test_quick_start_creates_starter_portfolio_and_running_game(tmp_path) -> Non
                 make_bar("key-a", date(2009, 3, 9)),
                 make_bar("key-a", date(2020, 2, 20)),
                 make_bar("key-a", date(2020, 8, 3)),
+                make_bar("key-b", date(2020, 2, 20), volume="10000"),
+                make_bar("key-b", date(2020, 8, 3), volume="10000"),
                 make_bar("key-sparse", date(2019, 12, 31)),
                 make_bar("key-sparse", date(2020, 8, 4)),
             ],
@@ -444,8 +445,8 @@ def test_quick_start_creates_starter_portfolio_and_running_game(tmp_path) -> Non
             session = started.json()
             assert session["status"] == "running"
             assert session["current_date"] == "2020-02-20"
-            assert session["config"]["instrument_keys"] == ["key-a"]
-            assert session["instruments"][0]["symbol"] == "KEY-A"
+            assert session["config"]["instrument_keys"] == ["key-b", "key-a"]
+            assert session["instruments"][0]["symbol"] == "KEY-B"
 
             portfolios = client.get("/api/v1/portfolios", headers=headers)
             assert portfolios.status_code == 200

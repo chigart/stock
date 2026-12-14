@@ -34,6 +34,7 @@ def make_bar(
     high: str = "12",
     low: str = "9",
     close: str = "11",
+    volume: str = "100",
     category: str = "nasdaq",
 ) -> dict[str, Any]:
     return {
@@ -47,7 +48,7 @@ def make_bar(
         "low": Decimal(low),
         "close": Decimal(close),
         "adjusted_close": Decimal(close),
-        "volume": Decimal("100"),
+        "volume": Decimal(volume),
     }
 
 

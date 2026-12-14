@@ -12,6 +12,7 @@ import stock_market_platform.simulator.dataset as dataset_module
 from stock_market_platform.simulator.dataset import (
     _market_data_row_groups,
     load_gold_market_data,
+    rank_gold_instruments_by_volume,
 )
 from tests.unit.simulator.conftest import make_bar
 
@@ -53,6 +54,31 @@ def test_load_gold_market_data_validates_and_indexes_selected_bars(
         end_date=date(2020, 1, 3),
     )
     assert cached is data
+
+
+def test_rank_gold_instruments_by_volume_uses_range_and_stable_ties(
+    tmp_path: Path,
+    gold_writer,
+) -> None:
+    gold_writer(
+        tmp_path,
+        [
+            make_bar("key-a", date(2020, 1, 2), volume="100"),
+            make_bar("key-a", date(2020, 1, 3), volume="200"),
+            make_bar("key-b", date(2020, 1, 2), volume="400"),
+            make_bar("key-c", date(2020, 1, 3), volume="400"),
+            make_bar("key-a", date(2020, 1, 4), volume="10000"),
+        ],
+    )
+
+    ranked = rank_gold_instruments_by_volume(
+        tmp_path,
+        instrument_keys=("key-a", "key-b", "key-c"),
+        start_date=date(2020, 1, 2),
+        end_date=date(2020, 1, 3),
+    )
+
+    assert ranked == ("key-b", "key-c", "key-a")
 
 
 def test_load_gold_rejects_checksum_mismatch(tmp_path: Path, gold_writer) -> None:
