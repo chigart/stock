@@ -1,6 +1,10 @@
 # Stock market data platform
 
-Production serves the [simulator](https://stock.chigart.workers.dev/) from Cloudflare Workers, backed by FastAPI behind Caddy, PostgreSQL for transactional state, and ClickHouse for analytical DWH queries; game sessions use version-pinned Gold Parquet. Locally, Kafka, Spark Structured Streaming, Airflow, and ClickHouse power streaming and historical pipelines: immutable Raw CSV → Bronze/Silver Parquet → ClickHouse Core/Marts → versioned Gold Parquet.
+Try the [production simulator](https://stock.chigart.workers.dev/).
+
+This project combines a stock-trading simulator with a market-data platform. It streams real-time Alpaca trades, quotes, and minute bars (IEX by default), and replays historical prices in simulated portfolios—without placing real trades. Historical inputs combine NASDAQ/NYSE files with a delisted-assets archive, helping reduce, but not eliminate, survivorship bias. See the [historical dataset guide](docs/ingestion/historical-dataset.md).
+
+Built with Python/FastAPI, React/TypeScript, Kafka, Spark Structured Streaming, Airflow, ClickHouse, PostgreSQL, Parquet, Docker Compose, and Cloudflare Workers. Live data flows through **Alpaca → Kafka → Spark → ClickHouse**. Historical data follows **Raw → Bronze → Silver → Core → Marts → Gold**: immutable CSVs, source-preserving and validated Parquet, ClickHouse analytics, and versioned Gold datasets for reproducible simulator sessions. Quality reports, replay checkpoints, and checksums support reliable processing; production sessions use pinned Gold data, separate from analytics.
 
 [![Telegram](https://img.shields.io/badge/Telegram-26A5E4?style=for-the-badge&logo=telegram&logoColor=white)](https://telegram.me/antonmalkovdev)
 [![LinkedIn](https://img.shields.io/badge/LinkedIn-0A66C2?style=for-the-badge&logo=linkedin&logoColor=white)](https://www.linkedin.com/in/antmalk/)
