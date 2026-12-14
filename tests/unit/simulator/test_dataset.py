@@ -40,10 +40,23 @@ def test_load_gold_market_data_validates_and_indexes_selected_bars(
     session_bars = data.bars_on(date(2020, 1, 3))
     assert tuple(session_bars) == ("key-a",)
     assert not isinstance(session_bars, MutableMapping)
+    cached = load_gold_market_data(
+        tmp_path,
+        instrument_keys=("key-a",),
+        start_date=date(2020, 1, 2),
+        end_date=date(2020, 1, 3),
+    )
+    assert cached is data
 
 
 def test_load_gold_rejects_checksum_mismatch(tmp_path: Path, gold_writer) -> None:
     dataset = gold_writer(tmp_path, [make_bar("key-a", date(2020, 1, 2))])
+    load_gold_market_data(
+        tmp_path,
+        instrument_keys=("key-a",),
+        start_date=date(2020, 1, 2),
+        end_date=date(2020, 1, 2),
+    )
     with dataset.open("ab") as output:
         output.write(b"changed")
 

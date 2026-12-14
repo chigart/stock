@@ -27,6 +27,9 @@ from stock_market_platform.api.schemas import (
     DatasetInspectionResponse,
     LifecycleResponse,
     PageResponse,
+    QuickStartOptionsResponse,
+    QuickStartPresetResponse,
+    QuickStartRequest,
     SessionConfigure,
     SessionCreate,
     SessionResponse,
@@ -38,14 +41,44 @@ from stock_market_platform.api.service import (
     persist_engine_state,
     session_summary,
 )
-from stock_market_platform.simulator.dataset import load_gold_market_data
+from stock_market_platform.simulator.dataset import (
+    HistoricalMarketData,
+    load_gold_market_data,
+    pre_session_history_start,
+)
 from stock_market_platform.simulator.engine import (
     HistoricalSimulation,
     SimulationStateError,
 )
-from stock_market_platform.simulator.models import DailyBar, SimulationConfig
+from stock_market_platform.simulator.models import (
+    DailyBar,
+    DatasetInspection,
+    SimulationConfig,
+)
 
 router = APIRouter(prefix="/api/v1", tags=["sessions"])
+
+_QUICK_START_PRESETS = {
+    "dotcom": (
+        "Dot-com bubble",
+        "Ride the rise and crash of early internet stocks.",
+        date(2000, 3, 10),
+        date(2002, 10, 9),
+    ),
+    "financial_crisis": (
+        "Global financial crisis",
+        "Trade through the 2007–2009 market collapse and recovery.",
+        date(2007, 10, 9),
+        date(2009, 3, 9),
+    ),
+    "covid_crash": (
+        "COVID-19 crash",
+        "Experience the rapid selloff and rebound in 2020.",
+        date(2020, 2, 19),
+        date(2020, 8, 3),
+    ),
+}
+_DEFAULT_STARTING_CASH = Decimal("100000")
 
 
 @router.get(
@@ -60,7 +93,7 @@ def session_market_data(
     db: Session = Depends(get_db),
     start_date: date | None = None,
     end_date: date | None = None,
-    limit: int = Query(default=100, ge=1, le=100),
+    limit: int = Query(default=100, ge=1, le=1000),
     offset: int = Query(default=0, ge=0),
     sort_order: Literal["asc", "desc"] = "asc",
 ) -> PageResponse[DailyBar]:
@@ -105,8 +138,10 @@ def _validated_config(
     settings: ApiSettings,
     starting_cash: Decimal,
     dataset_path: str | None,
+    dataset_info: tuple[DatasetInspection, str] | None = None,
+    market_data: HistoricalMarketData | None = None,
 ) -> tuple[SimulationConfig, str, str, HistoricalSimulation]:
-    inspection, dataset_version = inspect_dataset(
+    inspection, dataset_version = dataset_info or inspect_dataset(
         settings.data_lake_root, dataset_path
     )
     config = SimulationConfig(
@@ -134,13 +169,15 @@ def _validated_config(
             or coverage.first_date > config.end_date
         ):
             raise ValueError(f"Instrument {key} has no bars in the requested range")
-    market_data = load_gold_market_data(
-        settings.data_lake_root,
-        dataset_path=inspection.dataset_path,
-        instrument_keys=tuple(dict.fromkeys(required_keys)),
-        start_date=config.start_date,
-        end_date=config.end_date,
-    )
+    if market_data is None:
+        market_data = load_gold_market_data(
+            settings.data_lake_root,
+            dataset_path=inspection.dataset_path,
+            instrument_keys=tuple(dict.fromkeys(required_keys)),
+            start_date=config.start_date,
+            end_date=config.end_date,
+            history_start_date=pre_session_history_start(config.start_date),
+        )
     return (
         config,
         dataset_version,
@@ -170,6 +207,162 @@ def dataset_inspection(
         inspection=inspection,
         dataset_version=version,
     )
+
+
+def _quick_start_presets(
+    inspection: DatasetInspection,
+) -> list[QuickStartPresetResponse]:
+    presets: list[QuickStartPresetResponse] = []
+    for preset_id, (title, description, start_date, end_date) in (
+        _QUICK_START_PRESETS.items()
+    ):
+        if (
+            inspection.first_session > start_date
+            or inspection.last_session < end_date
+        ):
+            continue
+        instrument_count = sum(
+            coverage.first_date <= end_date and coverage.last_date >= start_date
+            for coverage in inspection.instruments
+        )
+        if instrument_count:
+            presets.append(
+                QuickStartPresetResponse(
+                    id=preset_id,
+                    title=title,
+                    description=description,
+                    start_date=start_date,
+                    end_date=end_date,
+                    instrument_count=instrument_count,
+                )
+            )
+    return presets
+
+
+@router.get(
+    "/sessions/quick-start-options",
+    response_model=QuickStartOptionsResponse,
+)
+def quick_start_options(
+    request: Request,
+    user: User = Depends(get_current_user),
+) -> QuickStartOptionsResponse:
+    try:
+        inspection, version = inspect_dataset(
+            request.app.state.settings.data_lake_root
+        )
+    except (OSError, ValueError) as error:
+        raise api_error("invalid_dataset", str(error), 422) from error
+    presets = _quick_start_presets(inspection)
+    if not presets:
+        raise api_error(
+            "no_supported_periods",
+            "The historical dataset does not cover any built-in game period",
+            422,
+        )
+    default_preset = max(presets, key=lambda preset: preset.end_date)
+    return QuickStartOptionsResponse(
+        dataset_version=version,
+        default_preset_id=default_preset.id,
+        presets=presets,
+    )
+
+
+@router.post(
+    "/sessions/quick-start",
+    response_model=SessionResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def quick_start_session(
+    body: QuickStartRequest,
+    request: Request,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    try:
+        inspection, dataset_version = inspect_dataset(
+            request.app.state.settings.data_lake_root
+        )
+        presets = {
+            preset.id: preset for preset in _quick_start_presets(inspection)
+        }
+        preset = presets.get(body.preset_id)
+        if preset is None:
+            raise ValueError("The selected historical period is not available")
+        instrument_keys = tuple(
+            coverage.instrument.instrument_key
+            for coverage in inspection.instruments
+            if (
+                coverage.first_date <= preset.end_date
+                and coverage.last_date >= preset.start_date
+            )
+        )
+        market_data = load_gold_market_data(
+            request.app.state.settings.data_lake_root,
+            dataset_path=inspection.dataset_path,
+            instrument_keys=instrument_keys,
+            start_date=preset.start_date,
+            end_date=preset.end_date,
+            history_start_date=pre_session_history_start(preset.start_date),
+            allow_missing_coverage=True,
+        )
+        instrument_keys = tuple(
+            key for key in instrument_keys if key in market_data.instruments
+        )
+        if not instrument_keys:
+            raise ValueError("The selected period has no available market bars")
+        if body.portfolio_id is not None:
+            portfolio = owned_portfolio(db, body.portfolio_id, user.id)
+        else:
+            portfolio = db.scalar(
+                select(Portfolio)
+                .where(Portfolio.user_id == user.id)
+                .order_by(Portfolio.created_at, Portfolio.id)
+                .limit(1)
+            )
+            if portfolio is None:
+                portfolio = Portfolio(
+                    user_id=user.id,
+                    name="Starter Portfolio",
+                    starting_cash=_DEFAULT_STARTING_CASH,
+                )
+                db.add(portfolio)
+                db.flush()
+        create_body = SessionCreate(
+            portfolio_id=portfolio.id,
+            dataset_path=inspection.dataset_path,
+            start_date=preset.start_date,
+            end_date=preset.end_date,
+            instrument_keys=instrument_keys,
+        )
+        config, _, canonical_dataset_path, engine = _validated_config(
+            create_body,
+            request.app.state.settings,
+            portfolio.starting_cash,
+            inspection.dataset_path,
+            dataset_info=(inspection, dataset_version),
+            market_data=market_data,
+        )
+    except (OSError, ValueError) as error:
+        raise api_error("invalid_simulation", str(error), 422) from error
+
+    simulation = SimulationSession(
+        portfolio_id=portfolio.id,
+        dataset_path=canonical_dataset_path,
+        dataset_version=dataset_version,
+        config=config.model_dump(mode="json"),
+    )
+    db.add(simulation)
+    db.flush()
+    engine.start()
+    append_event(db, simulation, "start")
+    db.flush()
+    engine.advance()
+    append_event(db, simulation, "advance")
+    persist_engine_state(db, simulation, engine)
+    db.commit()
+    db.refresh(simulation)
+    return session_summary(simulation, engine)
 
 
 @router.post(
@@ -257,7 +450,9 @@ def list_sessions(
         items=[
             SessionResponse.model_validate(
                 session_summary(
-                    row, rebuild_engine(db, row, request.app.state.settings)
+                    row,
+                    rebuild_engine(db, row, request.app.state.settings),
+                    include_instruments=False,
                 )
             )
             for row in rows

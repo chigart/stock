@@ -5,11 +5,15 @@ from datetime import date
 from decimal import Decimal, localcontext
 from types import MappingProxyType
 
-from stock_market_platform.simulator.dataset import HistoricalMarketData
+from stock_market_platform.simulator.dataset import (
+    HistoricalMarketData,
+    pre_session_history_start,
+)
 from stock_market_platform.simulator.metrics import calculate_metrics
 from stock_market_platform.simulator.models import (
     DailyBar,
     Execution,
+    Instrument,
     Order,
     OrderSide,
     OrderStatus,
@@ -45,12 +49,6 @@ class HistoricalSimulation:
         missing = sorted(required - market_data.instruments.keys())
         if missing:
             raise ValueError(f"Market data is missing instruments: {', '.join(missing)}")
-        for key in config.instrument_keys:
-            if not any(
-                market_data.bar_for(key, session) is not None
-                for session in market_data.sessions
-            ):
-                raise ValueError(f"Instrument {key} has no bars in the simulation range")
         self.config = config
         self._market_data = market_data
         self._sessions = tuple(
@@ -60,6 +58,12 @@ class HistoricalSimulation:
         )
         if not self._sessions:
             raise ValueError("No market sessions fall within the simulation range")
+        for key in config.instrument_keys:
+            if not any(
+                market_data.bar_for(key, session) is not None
+                for session in self._sessions
+            ):
+                raise ValueError(f"Instrument {key} has no bars in the simulation range")
         self.status = SimulationStatus.CREATED
         self.current_date: date | None = None
         self._session_index = -1
@@ -89,6 +93,11 @@ class HistoricalSimulation:
         return self._portfolio.positions
 
     @property
+    def instruments(self) -> tuple[Instrument, ...]:
+        """Metadata for the configured instruments in their configured order."""
+        return tuple(self._market_data.instruments[key] for key in self.config.instrument_keys)
+
+    @property
     def current_market_data(self) -> Mapping[str, DailyBar]:
         """Bars for the current completed session, never future sessions."""
         if self.current_date is None:
@@ -101,6 +110,42 @@ class HistoricalSimulation:
             }
         )
 
+    @property
+    def daily_returns(self) -> Mapping[str, Decimal | None]:
+        """Return changes between the latest and previous market sessions."""
+        if self.current_date is None:
+            return MappingProxyType(
+                {key: None for key in self.config.instrument_keys}
+            )
+
+        sessions = tuple(
+            session
+            for session in self._market_data.sessions
+            if session <= self.current_date
+        )
+        if len(sessions) < 2:
+            return MappingProxyType(
+                {key: None for key in self.config.instrument_keys}
+            )
+        previous_session, current_session = sessions[-2:]
+        previous_bars = self._market_data.bars_on(previous_session)
+        current_bars = self._market_data.bars_on(current_session)
+
+        return MappingProxyType(
+            {
+                key: (
+                    current_bars[key].close / previous_bars[key].close - Decimal("1")
+                    if (
+                        key in current_bars
+                        and key in previous_bars
+                        and previous_bars[key].close != ZERO
+                    )
+                    else None
+                )
+                for key in self.config.instrument_keys
+            }
+        )
+
     def market_history(self, instrument_key: str) -> tuple[DailyBar, ...]:
         """Return observed bars for an instrument, bounded by the simulation clock."""
         if instrument_key not in self.config.instrument_keys:
@@ -109,8 +154,12 @@ class HistoricalSimulation:
             return ()
         return tuple(
             bar
-            for session in self._sessions
-            if session <= self.current_date
+            for session in self._market_data.sessions
+            if (
+                pre_session_history_start(self.config.start_date)
+                <= session
+                <= self.current_date
+            )
             if (bar := self._market_data.bar_for(instrument_key, session)) is not None
         )
 

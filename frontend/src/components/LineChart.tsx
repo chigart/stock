@@ -20,14 +20,18 @@ export function LineChart({
   data,
   kind = "currency",
   tone = "primary",
+  className = "",
+  animate = false,
 }: {
   title: string;
   data: ChartPoint[];
   kind?: "currency" | "percent";
   tone?: "primary" | "blue" | "warning";
+  className?: string;
+  animate?: boolean;
 }) {
   return (
-    <section className={`panel chart-panel chart-tone-${tone}`}>
+    <section className={`panel chart-panel chart-tone-${tone} ${className}`}>
       <div className="panel-heading">
         <div>
           <p className="eyebrow">HISTORICAL</p>
@@ -66,6 +70,7 @@ export function LineChart({
                 }
               />
               <Tooltip
+                shared={false}
                 contentStyle={{
                   background: "var(--color-tooltip)",
                   border: "1px solid var(--color-border-tooltip)",
@@ -73,6 +78,7 @@ export function LineChart({
                   color: "var(--color-text)",
                 }}
                 labelStyle={{ color: "var(--color-chart-tooltip-label)" }}
+                labelFormatter={(label) => `Date: ${String(label)}`}
                 formatter={(value) => [
                   kind === "currency"
                     ? formatCurrency(Number(value))
@@ -92,7 +98,8 @@ export function LineChart({
                   stroke: "var(--color-chart-dot-outline)",
                   strokeWidth: 2,
                 }}
-                isAnimationActive={false}
+                isAnimationActive={animate}
+                animationDuration={450}
               />
             </RechartsLineChart>
           </ResponsiveContainer>

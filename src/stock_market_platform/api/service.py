@@ -22,6 +22,7 @@ from stock_market_platform.api.models import (
 from stock_market_platform.simulator.dataset import (
     inspect_gold_dataset,
     load_gold_market_data,
+    pre_session_history_start,
 )
 from stock_market_platform.simulator.engine import HistoricalSimulation
 from stock_market_platform.simulator.models import (
@@ -66,6 +67,7 @@ def create_engine(
         ),
         start_date=config.start_date,
         end_date=config.end_date,
+        history_start_date=pre_session_history_start(config.start_date),
     )
     engine = HistoricalSimulation(config, market_data)
     events = db.scalars(
@@ -213,7 +215,10 @@ def persist_engine_state(
 
 
 def session_summary(
-    simulation: SimulationSession, engine: HistoricalSimulation
+    simulation: SimulationSession,
+    engine: HistoricalSimulation,
+    *,
+    include_instruments: bool = True,
 ) -> dict[str, Any]:
     latest = engine.snapshots[-1] if engine.snapshots else None
     return {
@@ -224,12 +229,28 @@ def session_summary(
         "status": engine.status.value,
         "current_date": engine.current_date,
         "config": engine.config.model_dump(mode="json"),
+        "instruments": (
+            [
+                instrument.model_dump(mode="json")
+                for instrument in engine.instruments
+            ]
+            if include_instruments
+            else []
+        ),
         "metrics": engine.metrics.model_dump(mode="json"),
         "positions": [position.model_dump(mode="json") for position in engine.positions],
         "current_market_data": {
             key: bar.model_dump(mode="json")
             for key, bar in engine.current_market_data.items()
         },
+        "daily_returns": (
+            {
+                key: str(value) if value is not None else None
+                for key, value in engine.daily_returns.items()
+            }
+            if include_instruments
+            else {}
+        ),
         "latest_snapshot": latest.model_dump(mode="json") if latest else None,
         "version": simulation.version,
         "created_at": simulation.created_at,

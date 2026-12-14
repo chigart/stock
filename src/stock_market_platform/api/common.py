@@ -102,6 +102,7 @@ def portfolio_response(
             realized_pnl=Decimal("0"),
             unrealized_pnl=Decimal("0"),
             holdings=[],
+            instruments=[],
             created_at=portfolio.created_at,
         )
     engine = rebuild_engine(db, simulation, settings)
@@ -116,6 +117,14 @@ def portfolio_response(
         realized_pnl=latest.realized_pnl if latest else Decimal("0"),
         unrealized_pnl=latest.unrealized_pnl if latest else Decimal("0"),
         holdings=list(engine.positions),
+        instruments=[
+            instrument
+            for instrument in engine.instruments
+            if any(
+                position.instrument_key == instrument.instrument_key
+                for position in engine.positions
+            )
+        ],
         created_at=portfolio.created_at,
     )
 

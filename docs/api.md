@@ -24,7 +24,8 @@ uvicorn stock_market_platform.api.app:app --reload
 
 The API uses `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_DATABASE`,
 `POSTGRES_APP_USER`, and `POSTGRES_APP_PASSWORD`. `DATA_LAKE_ROOT` identifies
-the Gold data root. ClickHouse analytics uses `CLICKHOUSE_HOST`,
+the Gold data root; the API also resolves a lake root such as `data/` to
+`data/gold/` when that Gold manifest exists. ClickHouse analytics uses `CLICKHOUSE_HOST`,
 `CLICKHOUSE_HTTP_PORT`, `CLICKHOUSE_DATABASE`, `CLICKHOUSE_API_USER`, and
 `CLICKHOUSE_API_PASSWORD`; the API reader account must be read-only on the
 three analytics Marts. `CORS_ALLOWED_ORIGINS` is a comma-separated list of
@@ -39,13 +40,15 @@ SHA-256 digest is stored in PostgreSQL. Passwords are stored as salted scrypt
 hashes. Send the token in `Authorization: Bearer <token>` and revoke it
 immediately with `POST /api/v1/auth/logout`. Protected portfolio and simulation
 queries are scoped to the authenticated user; an inaccessible resource returns
-the same 404 response as an unknown resource. API requests cap sessions at 20
-instruments, order quantities at one billion shares, and pages at 100 results.
+the same 404 response as an unknown resource. Order quantities are capped at
+one billion shares and pages at 100 results. Sessions may include every ticker
+with bars in their selected historical range.
 
 Errors use a consistent `{"error": {"code": "...", "message": "..."}}` shape.
-Collection endpoints cap page sizes at 100. Order submission requires an
-`Idempotency-Key` header; reusing a key with the same request returns the
-original order, while a different request returns 409.
+Collection endpoints cap page sizes at 100, except market history, which allows
+up to 1,000 bars. Order submission requires an `Idempotency-Key` header;
+reusing a key with the same request returns the original order, while a
+different request returns 409.
 
 ## Main endpoint groups
 
@@ -54,7 +57,7 @@ original order, while a different request returns 409.
 | Authentication | `POST /api/v1/auth/register`, `/login`, `/logout`; `GET /api/v1/auth/me` |
 | Portfolios | `GET` and `POST /api/v1/portfolios`; `GET`, `PATCH`, and `DELETE /api/v1/portfolios/{id}` |
 | Dataset | `GET /api/v1/datasets/inspect` (optional Gold-relative `dataset_path`) |
-| Sessions | `GET` and `POST /api/v1/sessions`; `GET /api/v1/sessions/{id}`; `POST` to `/configure`, `/start`, `/pause`, `/resume`, `/advance`, or `/finish` |
+| Sessions | `GET` and `POST /api/v1/sessions`; `GET /api/v1/sessions/quick-start-options`; `POST /api/v1/sessions/quick-start`; `GET /api/v1/sessions/{id}`; `POST` to `/configure`, `/start`, `/pause`, `/resume`, `/advance`, or `/finish` |
 | Market history | `GET /api/v1/sessions/{id}/market-data?instrument_key=...` |
 | Orders | `POST /api/v1/sessions/{id}/orders`; `GET` the order collection or `/{order_id}`; cancel with `POST .../orders/{order_id}/cancel` |
 | Results | `GET /api/v1/sessions/{id}/executions` and `/snapshots`; `GET /api/v1/portfolios/{id}/performance` |
@@ -64,10 +67,14 @@ original order, while a different request returns 409.
 The market-history endpoint returns a paginated series of validated daily bars
 for an instrument configured in the session. It reconstructs the session from
 its pinned Gold manifest and never returns bars after the session's current
-simulation date; before the first advance the result is empty. Optional
-`start_date` and `end_date` filters are bounded by that observed clock. Requests
-for an end date in the future are rejected with `422`. Page sizes follow the
-API-wide maximum of 100.
+simulation date; before the first advance the result is empty. Up to 30 calendar
+days before the configured start date are included for chart context and first-
+day price changes, but these bars are not playable sessions. Session responses
+include `daily_returns`, keyed by instrument, as fractional changes between the
+latest two observed bars on or before the current simulation date; values are
+`null` until two bars are available. Optional `start_date` and `end_date`
+filters are bounded by the observed clock. Requests for an end date in the
+future are rejected with `422`. Market-history pages allow up to 1,000 bars.
 
 Session creation and configuration validate the selected instrument coverage
 and requested date range in a versioned Gold `game_daily_bars` export. The
@@ -77,6 +84,25 @@ daily snapshots are transactionally derived from that log. Recovery rebuilds
 the deterministic engine by replaying the commands and rejects a session if
 its pinned manifest changes. Session mutations lock the PostgreSQL session row,
 preventing conflicting advances or order operations across API workers.
+
+The quick-start options endpoint exposes only built-in eras fully covered by
+the current Gold dataset: the dot-com bubble (2000-03-10–2002-10-09), global
+financial crisis (2007-10-09–2009-03-09), and COVID-19 crash
+(2020-02-19–2020-08-03). One quick-start request selects every instrument with
+bars during that era, reuses the user's earliest portfolio or creates a
+$100,000 starter portfolio, starts the simulation, and advances to the first
+observed market session. Portfolio selection remains optional.
+
+Gold inspection and parsed market bars are cached in a bounded process-local
+cache keyed by the dataset file's identity and manifest metadata. File
+replacement invalidates cached content; session recovery still verifies the
+pinned manifest version, and cache misses still perform the full SHA-256 and
+Parquet schema/row-count checks.
+
+Orders intentionally remain pending until the next observed market session.
+They execute at that session's opening price; the UI explains the scheduled
+date before advancing and shows the actual fill price in the trade area after
+execution.
 
 Portfolio cash, equity, P&L, and holdings reflect the latest simulation
 associated with that portfolio; before the first simulation, they reflect its

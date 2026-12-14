@@ -41,6 +41,7 @@ export interface Portfolio {
   realized_pnl: string;
   unrealized_pnl: string;
   holdings: Position[];
+  instruments: Instrument[];
   created_at: string;
 }
 
@@ -122,13 +123,30 @@ export interface SimulationSession {
   status: "created" | "running" | "paused" | "finished";
   current_date: string | null;
   config: SimulationConfig;
+  instruments: Instrument[];
   metrics: SimulationMetrics;
   positions: Position[];
   current_market_data: Record<string, DailyBar>;
+  daily_returns?: Record<string, string | null>;
   latest_snapshot: Snapshot | null;
   version: number;
   created_at: string;
   updated_at: string;
+}
+
+export interface QuickStartPreset {
+  id: string;
+  title: string;
+  description: string;
+  start_date: string;
+  end_date: string;
+  instrument_count: number;
+}
+
+export interface QuickStartOptions {
+  dataset_version: string;
+  default_preset_id: string;
+  presets: QuickStartPreset[];
 }
 
 export interface Order {
@@ -177,6 +195,11 @@ export interface SessionCreateRequest {
   slippage_bps: string;
   maximum_order_quantity: number | null;
   benchmark_instrument_key: string | null;
+}
+
+export interface QuickStartRequest {
+  preset_id: string;
+  portfolio_id?: string;
 }
 
 export interface OrderCreateRequest {

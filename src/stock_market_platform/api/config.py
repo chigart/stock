@@ -48,7 +48,7 @@ class ApiSettings(BaseModel):
     postgres_database: str = Field(min_length=1)
     postgres_user: str = Field(min_length=1)
     postgres_password: str = Field(min_length=1, repr=False)
-    data_lake_root: Path = PROJECT_ROOT / "data"
+    data_lake_root: Path = PROJECT_ROOT / "data" / "gold"
     token_ttl_seconds: int = Field(default=86_400, ge=300, le=2_592_000)
     clickhouse_read: ClickHouseReadSettings | None = None
     cors_allowed_origins: tuple[str, ...] = ()
@@ -59,7 +59,9 @@ class ApiSettings(BaseModel):
         if not isinstance(value, (str, Path)) or not str(value).strip():
             raise ValueError("data lake root must not be empty")
         path = Path(value).expanduser()
-        return path if path.is_absolute() else PROJECT_ROOT / path
+        resolved = path if path.is_absolute() else PROJECT_ROOT / path
+        gold_root = resolved / "gold"
+        return gold_root if (gold_root / "manifest.json").is_file() else resolved
 
     @field_validator("cors_allowed_origins")
     @classmethod

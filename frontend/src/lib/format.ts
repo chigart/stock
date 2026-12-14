@@ -1,3 +1,5 @@
+import type { Instrument } from "../api/types";
+
 export function formatCurrency(value: string | number): string {
   const amount = typeof value === "number" ? value : Number(value);
   if (!Number.isFinite(amount)) return "—";
@@ -23,6 +25,16 @@ export function formatDate(value: string | null): string {
     day: "numeric",
     timeZone: "UTC",
   }).format(new Date(`${value.slice(0, 10)}T00:00:00Z`));
+}
+
+export function instrumentSymbol(
+  instruments: Instrument[],
+  instrumentKey: string,
+): string {
+  return (
+    instruments.find((instrument) => instrument.instrument_key === instrumentKey)
+      ?.symbol ?? "Unknown stock"
+  );
 }
 
 export function errorMessage(error: unknown): string {

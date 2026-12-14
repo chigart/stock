@@ -163,6 +163,14 @@ endpoints. Neither the engine nor simulation history queries read ClickHouse.
 The React frontend uses the versioned API and does not calculate authoritative
 financial values.
 
+The simulator frontend provides a one-request quick start with a default
+portfolio, all tickers covered by a supported historical era, and an
+immediately running game. It keeps core play controls and price context
+together, while advanced logs remain secondary. Gold inspection and market-data
+objects use a bounded process-local cache keyed by file identity; pinned
+manifest checks and full checksum/schema/row validation on cache misses remain
+in force.
+
 ## Historical batch data flow
 
 The local streaming path and its event contracts are implemented. The

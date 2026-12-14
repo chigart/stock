@@ -302,6 +302,155 @@ def test_simulation_events_rebuild_and_order_idempotency(tmp_path) -> None:
         database_engine.dispose()
 
 
+def test_market_history_includes_pre_session_context_without_advancing_clock(
+    tmp_path,
+) -> None:
+    client, database_engine, _ = _client(tmp_path)
+    write_gold(
+        tmp_path,
+        [
+            make_bar("key-a", date(2019, 12, 4), close="10"),
+            make_bar(
+                "key-a",
+                date(2020, 1, 2),
+                open_price="19",
+                high="21",
+                low="18",
+                close="20",
+            ),
+            make_bar("key-a", date(2020, 1, 6)),
+            make_bar(
+                "key-b",
+                date(2020, 1, 2),
+                open_price="19",
+                high="21",
+                low="18",
+                close="20",
+            ),
+            make_bar(
+                "key-b",
+                date(2020, 1, 3),
+                open_price="21",
+                high="23",
+                low="20",
+                close="22",
+            ),
+        ],
+    )
+    try:
+        with client:
+            token = _register_and_login(client, "history@example.test")
+            headers = {"Authorization": f"Bearer {token}"}
+            portfolio = client.post(
+                "/api/v1/portfolios",
+                headers=headers,
+                json={"name": "History", "starting_cash": "1000"},
+            )
+            created = client.post(
+                "/api/v1/sessions",
+                headers=headers,
+                json={
+                    "portfolio_id": portfolio.json()["id"],
+                    "start_date": "2020-01-03",
+                    "end_date": "2020-01-06",
+                    "instrument_keys": ["key-a", "key-b"],
+                },
+            )
+            assert created.status_code == 201, created.text
+            session_id = created.json()["id"]
+            started = client.post(
+                f"/api/v1/sessions/{session_id}/start",
+                headers=headers,
+            )
+            assert started.status_code == 200, started.text
+            advanced = client.post(
+                f"/api/v1/sessions/{session_id}/advance",
+                headers=headers,
+            )
+            assert advanced.status_code == 200, advanced.text
+
+            history = client.get(
+                f"/api/v1/sessions/{session_id}/market-data",
+                headers=headers,
+                params={"instrument_key": "key-a", "limit": 1000},
+            )
+            assert history.status_code == 200, history.text
+            assert [bar["trade_date"] for bar in history.json()["items"]] == [
+                "2019-12-04",
+                "2020-01-02",
+            ]
+            recovered = client.get(
+                f"/api/v1/sessions/{session_id}",
+                headers=headers,
+            )
+            assert recovered.status_code == 200, recovered.text
+            assert recovered.json()["current_date"] == "2020-01-03"
+            assert recovered.json()["daily_returns"]["key-a"] is None
+            assert Decimal(recovered.json()["daily_returns"]["key-b"]) == Decimal("0.1")
+    finally:
+        database_engine.dispose()
+
+
+def test_quick_start_creates_starter_portfolio_and_running_game(tmp_path) -> None:
+    client, database_engine, _ = _client(tmp_path, with_dataset=True)
+    try:
+        write_gold(
+            tmp_path,
+            [
+                make_bar("key-a", date(2000, 3, 10)),
+                make_bar("key-a", date(2002, 10, 9)),
+                make_bar("key-a", date(2007, 10, 9)),
+                make_bar("key-a", date(2009, 3, 9)),
+                make_bar("key-a", date(2020, 2, 20)),
+                make_bar("key-a", date(2020, 8, 3)),
+                make_bar("key-sparse", date(2019, 12, 31)),
+                make_bar("key-sparse", date(2020, 8, 4)),
+            ],
+        )
+        with client:
+            token = _register_and_login(client, "quickstart@example.test")
+            headers = {"Authorization": f"Bearer {token}"}
+            options = client.get(
+                "/api/v1/sessions/quick-start-options",
+                headers=headers,
+            )
+            assert options.status_code == 200, options.text
+            assert [preset["id"] for preset in options.json()["presets"]] == [
+                "dotcom",
+                "financial_crisis",
+                "covid_crash",
+            ]
+            assert options.json()["default_preset_id"] == "covid_crash"
+
+            started = client.post(
+                "/api/v1/sessions/quick-start",
+                headers=headers,
+                json={"preset_id": "covid_crash"},
+            )
+            assert started.status_code == 201, started.text
+            session = started.json()
+            assert session["status"] == "running"
+            assert session["current_date"] == "2020-02-20"
+            assert session["config"]["instrument_keys"] == ["key-a"]
+            assert session["instruments"][0]["symbol"] == "KEY-A"
+
+            portfolios = client.get("/api/v1/portfolios", headers=headers)
+            assert portfolios.status_code == 200
+            assert len(portfolios.json()) == 1
+            assert portfolios.json()[0]["name"] == "Starter Portfolio"
+            assert Decimal(portfolios.json()[0]["starting_cash"]) == Decimal("100000")
+
+            recovered = client.get(
+                f"/api/v1/sessions/{session['id']}",
+                headers=headers,
+            )
+            assert recovered.status_code == 200, recovered.text
+            assert recovered.json()["current_date"] == "2020-02-20"
+            assert recovered.json()["status"] == "running"
+    finally:
+        database_engine.dispose()
+
+
 def test_pinned_gold_manifest_change_makes_session_unavailable(tmp_path) -> None:
     client, database_engine, _ = _client(tmp_path, with_dataset=True)
     try:

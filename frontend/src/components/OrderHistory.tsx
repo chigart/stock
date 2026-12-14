@@ -1,18 +1,25 @@
 import { useState } from "react";
 import { api } from "../api/client";
-import type { Order } from "../api/types";
-import { errorMessage, formatCurrency, formatDate } from "../lib/format";
+import type { Instrument, Order } from "../api/types";
+import {
+  errorMessage,
+  formatCurrency,
+  formatDate,
+  instrumentSymbol,
+} from "../lib/format";
 import { ErrorMessage } from "./StatusMessage";
 
 export function OrderHistory({
   sessionId,
   token,
   orders,
+  instruments,
   onChanged,
 }: {
   sessionId: string;
   token: string;
   orders: Order[];
+  instruments: Instrument[];
   onChanged: () => void;
 }) {
   const [statusFilter, setStatusFilter] = useState("all");
@@ -24,7 +31,9 @@ export function OrderHistory({
     const matchesStatus = statusFilter === "all" || order.status === statusFilter;
     const matchesInstrument =
       !instrumentFilter ||
-      order.instrument_key.toLowerCase().includes(instrumentFilter.toLowerCase());
+      instrumentSymbol(instruments, order.instrument_key)
+        .toLowerCase()
+        .includes(instrumentFilter.toLowerCase());
     return matchesStatus && matchesInstrument;
   });
 
@@ -86,12 +95,16 @@ export function OrderHistory({
               {filtered.map((order) => (
                 <tr key={order.id}>
                   <td>{order.engine_order_id}</td>
-                  <td>{order.instrument_key}</td>
+                  <td>{instrumentSymbol(instruments, order.instrument_key)}</td>
                   <td>{order.side} · {order.order_type}</td>
                   <td>{order.quantity.toLocaleString()}</td>
                   <td>{typeof order.payload.limit_price === "string" ? formatCurrency(order.payload.limit_price) : "—"}</td>
                   <td>{formatDate(order.submitted_at)}</td>
-                  <td><span className={`status-pill status-${order.status}`}>{order.status}</span></td>
+                  <td>
+                    <span className={`status-pill status-${order.status}`}>
+                      {order.status === "pending" ? "Waiting for next day" : order.status}
+                    </span>
+                  </td>
                   <td>
                     {typeof order.payload.reason === "string"
                       ? order.payload.reason

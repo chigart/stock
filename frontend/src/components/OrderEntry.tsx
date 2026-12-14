@@ -1,34 +1,46 @@
 import { useRef, useState, type FormEvent } from "react";
 import { api } from "../api/client";
-import type { OrderCreateRequest, SimulationSession } from "../api/types";
-import { errorMessage } from "../lib/format";
+import type {
+  Execution,
+  Order,
+  OrderCreateRequest,
+  SimulationSession,
+} from "../api/types";
+import {
+  errorMessage,
+  formatCurrency,
+  formatDate,
+  instrumentSymbol,
+} from "../lib/format";
 import { ErrorMessage } from "./StatusMessage";
 
 export function OrderEntry({
   session,
+  instrumentKey,
   token,
+  orders,
+  executions,
   onSubmitted,
 }: {
   session: SimulationSession;
+  instrumentKey: string;
   token: string;
+  orders: Order[];
+  executions: Execution[];
   onSubmitted: () => void;
 }) {
-  const [instrumentKey, setInstrumentKey] = useState(
-    session.config.instrument_keys[0] ?? "",
-  );
   const [side, setSide] = useState<"buy" | "sell">("buy");
   const [orderType, setOrderType] = useState<"market" | "limit">("market");
   const [quantity, setQuantity] = useState("1");
   const [limitPrice, setLimitPrice] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [submittedOrder, setSubmittedOrder] = useState<Order | null>(null);
   const idempotencyAttempt = useRef<{ signature: string; key: string } | null>(null);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError(null);
-    setNotice(null);
     if (orderType === "limit" && !limitPrice) {
       setError("Enter a limit price for this order.");
       return;
@@ -53,7 +65,7 @@ export function OrderEntry({
         idempotencyAttempt.current.key,
       );
       idempotencyAttempt.current = null;
-      setNotice(`${order.engine_order_id} submitted · ${order.status}`);
+      setSubmittedOrder(order);
       onSubmitted();
     } catch (reason) {
       setError(errorMessage(reason));
@@ -62,48 +74,52 @@ export function OrderEntry({
     }
   }
 
+  const latestOrder = submittedOrder
+    ? orders.find((order) => order.id === submittedOrder.id) ?? submittedOrder
+    : orders.at(-1) ?? null;
+  const latestExecution = latestOrder
+    ? executions.find(
+        (execution) => execution.engine_order_id === latestOrder.engine_order_id,
+      )
+    : undefined;
+  const eligibleOn =
+    typeof latestOrder?.payload.eligible_on === "string"
+      ? latestOrder.payload.eligible_on
+      : null;
+  const rejectionReason =
+    typeof latestOrder?.payload.reason === "string"
+      ? latestOrder.payload.reason
+      : null;
+
   return (
     <form className="panel form-stack order-form" onSubmit={handleSubmit}>
       <div>
-        <p className="eyebrow">PLACE ORDER</p>
-        <h2>Order ticket</h2>
+        <p className="eyebrow">YOUR NEXT MOVE</p>
+        <h2>Make a trade</h2>
+        <p className="order-selected-stock" aria-live="polite">
+          Trading {instrumentSymbol(session.instruments, instrumentKey)}
+        </p>
       </div>
       {error && <ErrorMessage message={error} />}
-      {notice && <div className="notice notice-success" role="status">{notice}</div>}
-      <label>
-        Instrument
-        <select
-          value={instrumentKey}
-          onChange={(event) => setInstrumentKey(event.target.value)}
-          required
+      <div className="trade-side-toggle" aria-label="Choose whether to buy or sell">
+        <button
+          className={side === "buy" ? "trade-side-active" : ""}
+          type="button"
+          onClick={() => setSide("buy")}
         >
-          {session.config.instrument_keys.map((key) => (
-            <option value={key} key={key}>{key}</option>
-          ))}
-        </select>
-      </label>
-      <div className="field-pair">
-        <label>
-          Side
-          <select value={side} onChange={(event) => setSide(event.target.value as "buy" | "sell")}>
-            <option value="buy">Buy</option>
-            <option value="sell">Sell</option>
-          </select>
-        </label>
-        <label>
-          Type
-          <select
-            value={orderType}
-            onChange={(event) => setOrderType(event.target.value as "market" | "limit")}
-          >
-            <option value="market">Market</option>
-            <option value="limit">Limit</option>
-          </select>
-        </label>
+          Buy
+        </button>
+        <button
+          className={side === "sell" ? "trade-side-active" : ""}
+          type="button"
+          onClick={() => setSide("sell")}
+        >
+          Sell
+        </button>
       </div>
       <div className="field-pair">
         <label>
-          Quantity
+          Shares
           <input
             type="number"
             min="1"
@@ -114,27 +130,71 @@ export function OrderEntry({
             onChange={(event) => setQuantity(event.target.value)}
           />
         </label>
-        {orderType === "limit" && (
-          <label>
-            Limit price
-            <input
-              type="number"
-              min="0.00000001"
-              step="any"
-              required
-              value={limitPrice}
-              onChange={(event) => setLimitPrice(event.target.value)}
-            />
-          </label>
-        )}
+        <label>
+          Order type
+          <select
+            value={orderType}
+            onChange={(event) => setOrderType(event.target.value as "market" | "limit")}
+          >
+            <option value="market">Market · next open</option>
+            <option value="limit">Limit · set a price</option>
+          </select>
+        </label>
       </div>
+      {orderType === "limit" && (
+        <label>
+          Maximum price per share
+          <input
+            type="number"
+            min="0.00000001"
+            step="any"
+            required
+            value={limitPrice}
+            onChange={(event) => setLimitPrice(event.target.value)}
+          />
+        </label>
+      )}
       <p className="field-hint">
-        Orders execute against the next eligible observed market session. The API validates
-        buying power, holdings, fees, and slippage.
+        A market order uses the next trading day’s opening price. You’ll see the
+        exact price here after you advance the day.
       </p>
       <button className="button button-primary button-wide" disabled={submitting}>
-        {submitting ? "Submitting…" : "Submit order"}
+        {submitting ? "Placing trade…" : side === "buy" ? "Buy shares" : "Sell shares"}
       </button>
+      {latestOrder && (
+        <div
+          className={`trade-result trade-result-${latestOrder.status}`}
+          role="status"
+          aria-live="polite"
+        >
+          <div className="trade-result-heading">
+            <strong>
+              {latestOrder.side === "buy" ? "Buy" : "Sell"}{" "}
+              {instrumentSymbol(session.instruments, latestOrder.instrument_key)}
+            </strong>
+            <span className={`status-pill status-${latestOrder.status}`}>
+              {latestOrder.status === "pending"
+                ? "Waiting for next day"
+                : latestOrder.status}
+            </span>
+          </div>
+          {latestExecution ? (
+            <p>
+              Filled {latestExecution.quantity.toLocaleString()} shares at{" "}
+              <strong>{formatCurrency(latestExecution.price)}</strong> on{" "}
+              {formatDate(latestExecution.executed_at)}.
+            </p>
+          ) : latestOrder.status === "pending" ? (
+            <p>
+              Your order is queued
+              {eligibleOn ? ` for ${formatDate(eligibleOn)}` : " for the next trading day"}.
+              Advance the day to see the actual opening price here.
+            </p>
+          ) : (
+            <p>{rejectionReason ?? "This trade could not be completed."}</p>
+          )}
+        </div>
+      )}
     </form>
   );
 }

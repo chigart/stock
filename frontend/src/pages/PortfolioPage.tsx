@@ -19,6 +19,7 @@ import {
   formatCurrency,
   formatDate,
   formatPercent,
+  instrumentSymbol,
 } from "../lib/format";
 
 export function PortfolioPage() {
@@ -141,7 +142,7 @@ export function PortfolioPage() {
               <tbody>
                 {portfolio.holdings.map((position) => (
                   <tr key={position.instrument_key}>
-                    <td>{position.instrument_key}</td>
+                    <td>{instrumentSymbol(portfolio.instruments, position.instrument_key)}</td>
                     <td>{position.quantity.toLocaleString()}</td>
                     <td>{formatCurrency(position.average_cost)}</td>
                   </tr>
@@ -178,16 +179,26 @@ export function PortfolioPage() {
             <EmptyState title="No simulation history" description="Create a simulation to begin tracking portfolio performance." />
           ) : (
             <div className="session-list">
-              {sessions.map((session) => (
-                <Link className="session-row" to={`/sessions/${session.id}`} key={session.id}>
-                  <span className={`status-dot status-${session.status}`} />
-                  <span className="session-row-main">
-                    <strong>{session.config.instrument_keys.join(", ")}</strong>
-                    <span>{formatDate(session.current_date)} · {session.status}</span>
-                  </span>
-                  <span className="row-arrow">→</span>
-                </Link>
-              ))}
+              {sessions.map((session) => {
+                const instruments = session.instruments ?? [];
+                return (
+                  <Link className="session-row" to={`/sessions/${session.id}`} key={session.id}>
+                    <span className={`status-dot status-${session.status}`} />
+                    <span className="session-row-main">
+                      <strong>
+                        {instruments.length
+                          ? instruments
+                              .slice(0, 3)
+                              .map((instrument) => instrument.symbol)
+                              .join(", ")
+                          : `${session.config.instrument_keys.length.toLocaleString()} stocks`}
+                      </strong>
+                      <span>{formatDate(session.current_date)} · {session.status}</span>
+                    </span>
+                    <span className="row-arrow">→</span>
+                  </Link>
+                );
+              })}
             </div>
           )}
         </div>

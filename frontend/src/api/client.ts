@@ -7,6 +7,8 @@ import type {
   Page,
   Portfolio,
   PortfolioPerformance,
+  QuickStartOptions,
+  QuickStartRequest,
   SessionCreateRequest,
   SimulationSession,
   TokenResponse,
@@ -132,7 +134,7 @@ export const api = {
     );
   },
   sessions(token: string): Promise<Page<SimulationSession>> {
-    return request("/api/v1/sessions?limit=100", {}, token);
+    return request("/api/v1/sessions?limit=8", {}, token);
   },
   session(id: string, token: string): Promise<SimulationSession> {
     return request(`/api/v1/sessions/${id}`, {}, token);
@@ -140,6 +142,16 @@ export const api = {
   createSession(body: SessionCreateRequest, token: string): Promise<SimulationSession> {
     return request(
       "/api/v1/sessions",
+      { method: "POST", body: JSON.stringify(body) },
+      token,
+    );
+  },
+  quickStartOptions(token: string): Promise<QuickStartOptions> {
+    return request("/api/v1/sessions/quick-start-options", {}, token);
+  },
+  quickStart(body: QuickStartRequest, token: string): Promise<SimulationSession> {
+    return request(
+      "/api/v1/sessions/quick-start",
       { method: "POST", body: JSON.stringify(body) },
       token,
     );
@@ -174,7 +186,7 @@ export const api = {
     return request(
       `/api/v1/sessions/${id}/market-data${query({
         instrument_key: instrumentKey,
-        limit: 100,
+        limit: 1000,
         offset,
       })}`,
       {},
@@ -188,10 +200,22 @@ export const api = {
   ): Promise<DailyBar[]> {
     const first = await api.marketData(id, instrumentKey, token);
     const items = [...first.items];
-    for (let offset = first.limit; offset < first.total; offset += first.limit) {
-      items.push(
-        ...(await api.marketData(id, instrumentKey, token, offset)).items,
+    const offsets = Array.from(
+      {
+        length: Math.max(
+          0,
+          Math.ceil(first.total / first.limit) - 1,
+        ),
+      },
+      (_, index) => (index + 1) * first.limit,
+    );
+    for (let index = 0; index < offsets.length; index += 4) {
+      const pages = await Promise.all(
+        offsets
+          .slice(index, index + 4)
+          .map((offset) => api.marketData(id, instrumentKey, token, offset)),
       );
+      items.push(...pages.flatMap((page) => page.items));
     }
     return items;
   },

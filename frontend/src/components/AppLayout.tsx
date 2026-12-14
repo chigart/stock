@@ -18,7 +18,7 @@ export function AppLayout() {
           <span>Market Replay</span>
         </Link>
         <nav aria-label="Main navigation">
-          <NavLink to="/">Overview</NavLink>
+          <NavLink to="/">Play</NavLink>
           <Link className="button button-small" to="/sessions/new">
             New simulation
           </Link>

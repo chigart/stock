@@ -3,7 +3,7 @@
 import re
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Any, Generic, TypeVar
+from typing import Any, Generic, Literal, TypeVar
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from stock_market_platform.simulator.models import (
     DailyBar,
     DatasetInspection,
+    Instrument,
     OrderSide,
     OrderType,
     PortfolioSnapshot,
@@ -94,6 +95,7 @@ class PortfolioResponse(ApiModel):
     realized_pnl: Decimal
     unrealized_pnl: Decimal
     holdings: list[Position]
+    instruments: list[Instrument] = Field(default_factory=list)
     created_at: datetime
 
 
@@ -102,7 +104,7 @@ class SessionCreate(ApiModel):
     dataset_path: str | None = Field(default=None, min_length=1, max_length=1024)
     start_date: date
     end_date: date
-    instrument_keys: tuple[str, ...] = Field(min_length=1, max_length=20)
+    instrument_keys: tuple[str, ...] = Field(min_length=1)
     transaction_fee: Decimal = Field(
         default=Decimal("0"), ge=0, max_digits=76, decimal_places=38
     )
@@ -122,7 +124,7 @@ class SessionCreate(ApiModel):
 class SessionConfigure(ApiModel):
     start_date: date
     end_date: date
-    instrument_keys: tuple[str, ...] = Field(min_length=1, max_length=20)
+    instrument_keys: tuple[str, ...] = Field(min_length=1)
     transaction_fee: Decimal = Field(
         default=Decimal("0"), ge=0, max_digits=76, decimal_places=38
     )
@@ -154,6 +156,26 @@ class DatasetInspectionResponse(ApiModel):
     dataset_version: str
 
 
+class QuickStartRequest(ApiModel):
+    preset_id: Literal["dotcom", "financial_crisis", "covid_crash"]
+    portfolio_id: UUID | None = None
+
+
+class QuickStartPresetResponse(ApiModel):
+    id: str
+    title: str
+    description: str
+    start_date: date
+    end_date: date
+    instrument_count: int = Field(ge=1)
+
+
+class QuickStartOptionsResponse(ApiModel):
+    dataset_version: str
+    default_preset_id: str
+    presets: list[QuickStartPresetResponse]
+
+
 class SessionResponse(ApiModel):
     id: UUID
     portfolio_id: UUID
@@ -162,9 +184,11 @@ class SessionResponse(ApiModel):
     status: str
     current_date: date | None
     config: SimulationConfig
+    instruments: list[Instrument]
     metrics: SimulationMetrics
     positions: list[Position]
     current_market_data: dict[str, DailyBar]
+    daily_returns: dict[str, Decimal | None]
     latest_snapshot: PortfolioSnapshot | None
     version: int
     created_at: datetime

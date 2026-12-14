@@ -14,9 +14,6 @@ const LoginPage = lazy(() =>
 const RegisterPage = lazy(() =>
   import("./pages/AuthPages").then((module) => ({ default: module.RegisterPage })),
 );
-const NewSessionPage = lazy(() =>
-  import("./pages/NewSessionPage").then((module) => ({ default: module.NewSessionPage })),
-);
 const PortfolioPage = lazy(() =>
   import("./pages/PortfolioPage").then((module) => ({ default: module.PortfolioPage })),
 );
@@ -64,7 +61,7 @@ export function App() {
           <Route element={<AppLayout />}>
             <Route index element={<DashboardPage />} />
             <Route path="portfolios/:portfolioId" element={<PortfolioPage />} />
-            <Route path="sessions/new" element={<NewSessionPage />} />
+            <Route path="sessions/new" element={<DashboardPage />} />
             <Route path="sessions/:sessionId" element={<SessionPage />} />
           </Route>
         </Route>
