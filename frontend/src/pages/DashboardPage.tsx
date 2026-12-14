@@ -115,9 +115,10 @@ export function DashboardPage() {
             happens. No finance experience or setup needed.
           </p>
           {portfolios.length > 0 && (
-            <label className="game-portfolio-picker">
+            <label className="game-portfolio-picker" htmlFor="game-portfolio">
               Portfolio <span>optional</span>
               <select
+                id="game-portfolio"
                 value={selectedPortfolio}
                 onChange={(event) => setSelectedPortfolio(event.target.value)}
               >
@@ -185,7 +186,7 @@ export function DashboardPage() {
                 <h3>{preset.title}</h3>
                 <p>{preset.description}</p>
                 <div className="scenario-card-bottom">
-                  <span>Up to 100 tickers selected deterministically</span>
+                  <span>Up to 100 most actively traded tickers for this period</span>
                   <button
                     className="button button-secondary button-small"
                     disabled={Boolean(busyPreset)}
@@ -311,18 +312,20 @@ export function DashboardPage() {
             )}
             <form className="inline-create panel" onSubmit={handleCreatePortfolio}>
               <h3>Create portfolio</h3>
-              <label>
+              <label htmlFor="portfolio-create-name">
                 Name
                 <input
+                  id="portfolio-create-name"
                   maxLength={120}
                   required
                   value={name}
                   onChange={(event) => setName(event.target.value)}
                 />
               </label>
-              <label>
+              <label htmlFor="portfolio-starting-capital">
                 Starting capital
                 <input
+                  id="portfolio-starting-capital"
                   type="number"
                   min="0.01"
                   step="0.01"

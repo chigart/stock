@@ -231,9 +231,9 @@ export function PortfolioPage() {
         </div>
         <form className="panel form-stack" onSubmit={handleRename}>
           <div><p className="eyebrow">SETTINGS</p><h2>Portfolio details</h2></div>
-          <label>
+          <label htmlFor="portfolio-name">
             Portfolio name
-            <input maxLength={120} required value={name} onChange={(event) => setName(event.target.value)} />
+            <input id="portfolio-name" maxLength={120} required value={name} onChange={(event) => setName(event.target.value)} />
           </label>
           <p className="field-hint">
             Starting capital is {formatCurrency(portfolio.starting_cash)}. It can only be changed before a simulation is created.

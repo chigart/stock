@@ -17,6 +17,7 @@ import { ErrorMessage } from "./StatusMessage";
 export function OrderEntry({
   session,
   instrumentKey,
+  estimatedPrice,
   token,
   orders,
   executions,
@@ -24,6 +25,7 @@ export function OrderEntry({
 }: {
   session: SimulationSession;
   instrumentKey: string;
+  estimatedPrice: string | null;
   token: string;
   orders: Order[];
   executions: Execution[];
@@ -90,6 +92,14 @@ export function OrderEntry({
     typeof latestOrder?.payload.reason === "string"
       ? latestOrder.payload.reason
       : null;
+  const referencePrice =
+    orderType === "limit" ? Number(limitPrice) : Number(estimatedPrice);
+  const estimatedTotal =
+    Number(quantity) > 0 &&
+    Number.isFinite(referencePrice) &&
+    referencePrice > 0
+      ? Number(quantity) * referencePrice
+      : null;
 
   return (
     <form className="panel form-stack order-form" onSubmit={handleSubmit}>
@@ -118,9 +128,10 @@ export function OrderEntry({
         </button>
       </div>
       <div className="field-pair">
-        <label>
+        <label htmlFor="trade-quantity">
           Shares
           <input
+            id="trade-quantity"
             type="number"
             min="1"
             max={session.config.maximum_order_quantity ?? 1_000_000_000}
@@ -130,9 +141,10 @@ export function OrderEntry({
             onChange={(event) => setQuantity(event.target.value)}
           />
         </label>
-        <label>
+        <label htmlFor="trade-order-type">
           Order type
           <select
+            id="trade-order-type"
             value={orderType}
             onChange={(event) => setOrderType(event.target.value as "market" | "limit")}
           >
@@ -142,9 +154,10 @@ export function OrderEntry({
         </label>
       </div>
       {orderType === "limit" && (
-        <label>
+        <label htmlFor="trade-limit-price">
           Maximum price per share
           <input
+            id="trade-limit-price"
             type="number"
             min="0.00000001"
             step="any"
@@ -157,6 +170,17 @@ export function OrderEntry({
       <p className="field-hint">
         A market order uses the next trading day’s opening price. You’ll see the
         exact price here after you advance the day.
+      </p>
+      <p className="order-estimate" aria-live="polite">
+        Approx. {side === "buy" ? "trade cost" : "sale proceeds"} (USD):{" "}
+        {estimatedTotal === null
+          ? "unavailable until a price is observed"
+          : formatCurrency(estimatedTotal)}
+        {orderType === "market" && estimatedTotal !== null
+          ? " · based on last observed close"
+          : orderType === "limit" && estimatedTotal !== null
+            ? " · based on limit price"
+          : ""}
       </p>
       <button className="button button-primary button-wide" disabled={submitting}>
         {submitting ? "Placing trade…" : side === "buy" ? "Buy shares" : "Sell shares"}

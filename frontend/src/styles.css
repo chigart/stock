@@ -362,6 +362,15 @@ tbody tr:hover { background: var(--color-table-row-hover); }
 .game-price-chart > .panel-heading { display: none; }
 .game-price-chart .chart-canvas { height: clamp(150px, 24vh, 205px); }
 .game-price-chart .empty-state { min-height: 100px; }
+.candle-chart-canvas { overflow: hidden; }
+.candle-chart { display: block; width: 100%; height: 100%; overflow: visible; }
+.candle-grid-line { stroke: var(--color-chart-grid); stroke-dasharray: 3 5; }
+.candle-axis-label { fill: var(--color-chart-axis); font-size: 10px; }
+.candle-wick { stroke: currentColor; stroke-width: 1.5; }
+.candle-body { fill: currentColor; }
+.candle-hit-area { fill: transparent; pointer-events: all; cursor: crosshair; }
+.candle-up { color: var(--color-stock-up); }
+.candle-down { color: var(--color-stock-down); }
 .game-price-strip { display: flex; flex-wrap: wrap; gap: 0.6rem 1.1rem; padding: 0.48rem 0 0.1rem; border-top: 1px solid var(--color-session-border); }
 .game-price-strip > span { display: flex; gap: 0.3rem; color: var(--color-muted); font-size: 0.62rem; }
 .game-price-strip strong { color: var(--color-text); font-variant-numeric: tabular-nums; }
@@ -375,6 +384,7 @@ tbody tr:hover { background: var(--color-table-row-hover); }
 .game-action-column .order-form select, .game-action-column .order-form input { min-height: 34px; padding: 0.42rem 0.55rem; font-size: 0.74rem; }
 .game-action-column .field-pair { gap: 0.45rem; }
 .game-action-column .field-hint { margin: -0.12rem 0 0; font-size: 0.64rem; line-height: 1.35; }
+.order-estimate { margin: 0; color: var(--color-text-strong); font-size: 0.69rem; font-weight: 700; font-variant-numeric: tabular-nums; }
 .trade-side-toggle { display: grid; grid-template-columns: 1fr 1fr; gap: 0.3rem; padding: 0.22rem; border: 1px solid var(--color-border); border-radius: 999px; background: var(--color-cream-highlight); }
 .trade-side-toggle button { min-height: 29px; border: 0; border-radius: 999px; color: var(--color-muted); background: var(--color-transparent); font-size: 0.71rem; font-weight: 700; cursor: pointer; }
 .trade-side-toggle button.trade-side-active { color: var(--color-text-on-accent); background: var(--color-accent); box-shadow: 0 3px 8px var(--color-shadow-soft); }

@@ -9,6 +9,7 @@ import type {
   Snapshot,
 } from "../api/types";
 import { useAuth } from "../auth/AuthContext";
+import { CandlestickChart } from "../components/CandlestickChart";
 import { LineChart, type ChartPoint } from "../components/LineChart";
 import { OrderEntry } from "../components/OrderEntry";
 import { OrderHistory } from "../components/OrderHistory";
@@ -20,39 +21,13 @@ import {
   formatPercent,
   instrumentSymbol,
 } from "../lib/format";
-
-function instrumentDailyReturn(
-  session: SimulationSession,
-  instrumentKey: string,
-): number | null {
-  const rawValue = session.daily_returns?.[instrumentKey];
-  if (rawValue == null) return null;
-  const value = Number(rawValue);
-  return Number.isFinite(value) ? value : null;
-}
-
-function sortInstrumentsByDailyReturn(
-  session: SimulationSession,
-): SimulationSession["instruments"] {
-  return [...session.instruments].sort((first, second) => {
-    const firstReturn = instrumentDailyReturn(session, first.instrument_key);
-    const secondReturn = instrumentDailyReturn(session, second.instrument_key);
-    if (firstReturn === null) return secondReturn === null ? first.symbol.localeCompare(second.symbol) : 1;
-    if (secondReturn === null) return -1;
-    return secondReturn - firstReturn || first.symbol.localeCompare(second.symbol);
-  });
-}
-
-function dailyReturnClass(value: number | null): string {
-  if (value === null || value === 0) return "";
-  return value > 0 ? "ticker-return-positive" : "ticker-return-negative";
-}
-
-function dailyReturnLabel(value: number | null): string {
-  if (value === null) return "—";
-  const formatted = formatPercent(value);
-  return value > 0 ? `+${formatted}` : formatted;
-}
+import {
+  dailyReturnClass,
+  dailyReturnLabel,
+  instrumentDailyReturn,
+  recentMarketBars,
+  sortInstrumentsByDailyReturn,
+} from "../lib/session";
 
 export function SessionPage() {
   const { sessionId = "" } = useParams();
@@ -87,7 +62,11 @@ export function SessionPage() {
         setExecutions(executionPage.items);
         setSnapshots(snapshotPage.items);
         const preferredInstrument =
-          sortInstrumentsByDailyReturn(currentSession)[0]?.instrument_key ??
+          sortInstrumentsByDailyReturn(currentSession).find(
+            (instrument) =>
+              currentSession.current_market_data[instrument.instrument_key],
+          )?.instrument_key ??
+          Object.keys(currentSession.current_market_data)[0] ??
           currentSession.config.instrument_keys[0] ??
           "";
         setSelectedInstrument((current) =>
@@ -107,12 +86,37 @@ export function SessionPage() {
     };
   }, [revision, sessionId, token]);
 
+  const priceHistory = useMemo(
+    () => recentMarketBars(marketHistory),
+    [marketHistory],
+  );
+  const equityHistory: ChartPoint[] = snapshots.map((snapshot) => ({
+    date: snapshot.trade_date,
+    value: Number(snapshot.equity),
+  }));
+  const tickerChoices = useMemo(
+    () =>
+      session
+        ? sortInstrumentsByDailyReturn(session).filter(
+            (instrument) =>
+              session.current_market_data[instrument.instrument_key] !== undefined,
+          )
+        : [],
+    [session],
+  );
+  const activeInstrument =
+    tickerChoices.find(
+      (instrument) => instrument.instrument_key === selectedInstrument,
+    )?.instrument_key ??
+    tickerChoices[0]?.instrument_key ??
+    "";
+
   useEffect(() => {
-    if (!token || !session || !selectedInstrument) return;
+    if (!token || !session || !activeInstrument) return;
     let active = true;
     setMarketHistory([]);
     api
-      .allMarketData(session.id, selectedInstrument, token)
+      .allMarketData(session.id, activeInstrument, token)
       .then((bars) => {
         if (active) setMarketHistory(bars);
       })
@@ -122,33 +126,16 @@ export function SessionPage() {
     return () => {
       active = false;
     };
-  }, [revision, selectedInstrument, session, token]);
-
-  const priceHistory: ChartPoint[] = useMemo(
-    () =>
-      marketHistory.map((bar) => ({
-        date: bar.trade_date,
-        value: Number(bar.close),
-      })),
-    [marketHistory],
-  );
-  const equityHistory: ChartPoint[] = snapshots.map((snapshot) => ({
-    date: snapshot.trade_date,
-    value: Number(snapshot.equity),
-  }));
-  const tickerChoices = useMemo(
-    () => (session ? sortInstrumentsByDailyReturn(session) : []),
-    [session],
-  );
+  }, [revision, activeInstrument, session, token]);
   const equity = session?.latest_snapshot?.equity ?? session?.config.starting_cash ?? "0";
   const cash = session?.latest_snapshot?.cash ?? session?.config.starting_cash ?? "0";
   const selectedSymbol = session
-    ? instrumentSymbol(session.instruments, selectedInstrument)
+    ? instrumentSymbol(session.instruments, activeInstrument)
     : "Stock";
   const selectedReturn = session
-    ? instrumentDailyReturn(session, selectedInstrument)
+    ? instrumentDailyReturn(session, activeInstrument)
     : null;
-  const currentBar = session?.current_market_data[selectedInstrument];
+  const currentBar = session?.current_market_data[activeInstrument];
   const displayedBar = currentBar ?? marketHistory.at(-1);
   const latestOrder = orders.at(-1);
   const latestExecution = latestOrder
@@ -281,14 +268,19 @@ export function SessionPage() {
                     : "No recorded prices are available for this stock yet"}
               </p>
             </div>
-            <label className="game-ticker-picker">
+            <label className="game-ticker-picker" htmlFor="game-ticker">
               <span>Stock · 1-day change</span>
               <select
+                id="game-ticker"
                 aria-label="Stock"
                 className={dailyReturnClass(selectedReturn)}
-                value={selectedInstrument}
+                value={activeInstrument}
                 onChange={(event) => setSelectedInstrument(event.target.value)}
+                disabled={tickerChoices.length === 0}
               >
+                {tickerChoices.length === 0 && (
+                  <option value="">No observed tickers yet</option>
+                )}
                 {tickerChoices.map((instrument) => {
                   const dailyReturn = instrumentDailyReturn(
                     session,
@@ -307,11 +299,10 @@ export function SessionPage() {
               </select>
             </label>
           </div>
-          <LineChart
+          <CandlestickChart
             title={`${selectedSymbol} share price`}
             data={priceHistory}
             className="game-price-chart"
-            animate
           />
           {displayedBar && (
             <div className="game-price-strip">
@@ -322,16 +313,17 @@ export function SessionPage() {
             </div>
           )}
           <div className="game-chart-caption">
-            Earlier prices provide context; future market days stay hidden until
-            you advance.
+            Showing the latest 30 days of observed prices; future market days
+            stay hidden until you advance.
           </div>
         </section>
 
         <aside className="game-action-column">
-          {isRunning && token ? (
+          {isRunning && token && activeInstrument ? (
             <OrderEntry
               session={session}
-              instrumentKey={selectedInstrument}
+              instrumentKey={activeInstrument}
+              estimatedPrice={displayedBar?.close ?? null}
               token={token}
               orders={orders}
               executions={executions}
@@ -343,12 +335,16 @@ export function SessionPage() {
               <h2>
                 {session.status === "finished"
                   ? "Challenge complete!"
-                  : "The game is paused"}
+                  : isRunning
+                    ? "Waiting for observed market data"
+                    : "The game is paused"}
               </h2>
               <p>
                 {session.status === "finished"
                   ? "Your trades and results are saved below."
-                  : "Resume the game when you’re ready to trade again."}
+                  : isRunning
+                    ? "Stocks appear here as soon as the current market day has observed prices."
+                    : "Resume the game when you’re ready to trade again."}
               </p>
               {latestOrder && (
                 <div className="trade-result">

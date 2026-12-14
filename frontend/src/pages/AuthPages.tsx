@@ -58,9 +58,10 @@ export function LoginPage() {
       {authMessage && <ErrorMessage message={authMessage} />}
       {error && <ErrorMessage message={error} />}
       <form className="form-stack" onSubmit={handleSubmit}>
-        <label>
+        <label htmlFor="login-email">
           Email
           <input
+            id="login-email"
             type="email"
             autoComplete="email"
             required
@@ -68,9 +69,10 @@ export function LoginPage() {
             onChange={(event) => setEmail(event.target.value)}
           />
         </label>
-        <label>
+        <label htmlFor="login-password">
           Password
           <input
+            id="login-password"
             type="password"
             autoComplete="current-password"
             required
@@ -115,9 +117,10 @@ export function RegisterPage() {
     <AuthShell title="Create your account">
       {error && <ErrorMessage message={error} />}
       <form className="form-stack" onSubmit={handleSubmit}>
-        <label>
+        <label htmlFor="register-email">
           Email
           <input
+            id="register-email"
             type="email"
             autoComplete="email"
             required
@@ -125,10 +128,11 @@ export function RegisterPage() {
             onChange={(event) => setEmail(event.target.value)}
           />
         </label>
-        <label>
+        <label htmlFor="register-password">
           Password
           <span className="field-hint">Use at least 12 characters.</span>
           <input
+            id="register-password"
             type="password"
             autoComplete="new-password"
             minLength={12}
