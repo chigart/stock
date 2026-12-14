@@ -140,7 +140,7 @@ def test_yearly_gold_tables_finalize_each_partition(tmp_path: Path) -> None:
 
     assert all(
         "SETTINGS do_not_merge_across_partitions_select_final = 1,"
-        " max_final_threads = 1, max_block_size = 8192" in query
+        " max_threads = 1, max_final_threads = 1, max_block_size = 8192" in query
         for query, _ in client.queries[:2]
     )
     assert "do_not_merge_across_partitions_select_final" not in client.queries[2][0]

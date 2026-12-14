@@ -230,7 +230,7 @@ def _product_query(
     if product.yearly_partitioned:
         query += (
             " SETTINGS do_not_merge_across_partitions_select_final = 1,"
-            " max_final_threads = 1, max_block_size = 8192"
+            " max_threads = 1, max_final_threads = 1, max_block_size = 8192"
         )
     return query, parameters, applied
 
