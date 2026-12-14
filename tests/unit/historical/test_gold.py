@@ -1,5 +1,6 @@
 import hashlib
 import json
+import stat
 from collections.abc import Iterator, Mapping, Sequence
 from datetime import date
 from decimal import Decimal
@@ -66,6 +67,7 @@ def test_gold_game_export_is_streamed_reproducible_and_checksummed(
     assert first == second
     assert first[0].rows_written == 1
     output = tmp_path / "lake" / "gold" / first[0].relative_path
+    assert stat.S_IMODE(output.stat().st_mode) == 0o644
     assert hashlib.sha256(output.read_bytes()).hexdigest() == first[0].sha256
     assert pq.read_table(output).to_pylist() == [
         {
@@ -94,6 +96,7 @@ def test_gold_game_export_is_streamed_reproducible_and_checksummed(
         "symbols": ["ABC"],
     }
     manifest_path = tmp_path / "lake" / "gold" / "manifest.json"
+    assert stat.S_IMODE(manifest_path.stat().st_mode) == 0o644
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     assert len(manifest["datasets"]) == 1
     assert manifest["datasets"][0]["sha256"] == first[0].sha256

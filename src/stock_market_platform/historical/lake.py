@@ -78,6 +78,7 @@ def write_json_atomic(path: Path, value: object) -> None:
             temporary_path = Path(output.name)
             json.dump(value, output, indent=2, sort_keys=True)
             output.write("\n")
+            os.fchmod(output.fileno(), 0o644)
             output.flush()
             os.fsync(output.fileno())
         temporary_path.replace(path)

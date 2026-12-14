@@ -165,6 +165,8 @@ selection filters, metric semantics, and SHA-256 checksums are recorded in
 `data/gold/manifest.json`. Writes use ClickHouse row-block streaming and
 temporary files so the full result is not loaded into Python memory and
 incomplete files are not published.
+Gold manifests and Parquet exports are created with read permissions for
+separate read-only consumers such as the API container.
 
 | Dataset | Source | Grain and contents |
 |---|---|---|

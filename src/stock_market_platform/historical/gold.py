@@ -3,6 +3,7 @@
 import hashlib
 import json
 import logging
+import os
 import tempfile
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
@@ -275,6 +276,7 @@ def _write_product(
                 rows_written += table.num_rows
         finally:
             writer.close()
+        os.chmod(temporary_path, 0o644)
         temporary_path.replace(output_path)
     except Exception:
         if temporary_path is not None:
