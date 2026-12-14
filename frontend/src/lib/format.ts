@@ -1,6 +1,7 @@
 import type { Instrument } from "../api/types";
 
-export function formatCurrency(value: string | number): string {
+export function formatCurrency(value: string | number | null): string {
+  if (value === null) return "—";
   const amount = typeof value === "number" ? value : Number(value);
   if (!Number.isFinite(amount)) return "—";
   return new Intl.NumberFormat(undefined, {

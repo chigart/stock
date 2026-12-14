@@ -447,6 +447,50 @@ def test_quick_start_creates_starter_portfolio_and_running_game(tmp_path) -> Non
             assert recovered.status_code == 200, recovered.text
             assert recovered.json()["current_date"] == "2020-02-20"
             assert recovered.json()["status"] == "running"
+
+            manifest = tmp_path / "manifest.json"
+            manifest.write_bytes(manifest.read_bytes() + b"\n")
+            portfolios_after_change = client.get(
+                "/api/v1/portfolios",
+                headers=headers,
+            )
+            assert portfolios_after_change.status_code == 200
+            assert portfolios_after_change.json()[0]["simulation_available"] is False
+            assert portfolios_after_change.json()[0]["equity"] is None
+
+            sessions_after_change = client.get(
+                "/api/v1/sessions",
+                headers=headers,
+            )
+            assert sessions_after_change.status_code == 200
+            assert sessions_after_change.json()["items"][0]["simulation_available"] is False
+
+            performance_after_change = client.get(
+                f"/api/v1/portfolios/{session['portfolio_id']}/performance",
+                headers=headers,
+            )
+            assert performance_after_change.status_code == 200
+            assert performance_after_change.json()["simulation_available"] is False
+
+            restarted = client.post(
+                "/api/v1/sessions/quick-start",
+                headers=headers,
+                json={"preset_id": "covid_crash"},
+            )
+            assert restarted.status_code == 201, restarted.text
+            assert restarted.json()["dataset_version"] != session["dataset_version"]
+
+            sessions_after_restart = client.get(
+                "/api/v1/sessions",
+                headers=headers,
+            )
+            assert sessions_after_restart.status_code == 200
+            availability = {
+                item["id"]: item["simulation_available"]
+                for item in sessions_after_restart.json()["items"]
+            }
+            assert availability[session["id"]] is False
+            assert availability[restarted.json()["id"]] is True
     finally:
         database_engine.dispose()
 

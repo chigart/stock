@@ -215,6 +215,7 @@ async function respondToApi(route: Route, state: ApiState): Promise<void> {
       unrealized_pnl: "0",
       holdings: [],
       instruments: [],
+      simulation_available: true,
       created_at: "2025-01-01T00:00:00Z",
     };
     state.setPortfolio(created);
@@ -269,7 +270,9 @@ async function respondToApi(route: Route, state: ApiState): Promise<void> {
       ],
     };
   } else if (pathname === "/api/v1/sessions" && method === "GET") {
-    const items = session ? [{ ...session, instruments: undefined }] : [];
+    const items = session
+      ? [{ ...session, instruments: [], simulation_available: true }]
+      : [];
     body = { items, limit: 100, offset: 0, total: session ? 1 : 0 };
   } else if (pathname === "/api/v1/sessions/quick-start" && method === "POST") {
     if (!portfolio) {
@@ -284,6 +287,7 @@ async function respondToApi(route: Route, state: ApiState): Promise<void> {
         unrealized_pnl: "0",
         holdings: [],
         instruments: [],
+        simulation_available: true,
         created_at: "2025-01-01T00:00:00Z",
       };
       state.setPortfolio(starter);

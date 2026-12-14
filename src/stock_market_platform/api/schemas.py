@@ -89,13 +89,14 @@ class PortfolioResponse(ApiModel):
     id: UUID
     name: str
     starting_cash: Decimal
-    cash: Decimal
-    market_value: Decimal
-    equity: Decimal
-    realized_pnl: Decimal
-    unrealized_pnl: Decimal
+    cash: Decimal | None
+    market_value: Decimal | None
+    equity: Decimal | None
+    realized_pnl: Decimal | None
+    unrealized_pnl: Decimal | None
     holdings: list[Position]
     instruments: list[Instrument] = Field(default_factory=list)
+    simulation_available: bool = True
     created_at: datetime
 
 
@@ -195,6 +196,21 @@ class SessionResponse(ApiModel):
     updated_at: datetime
 
 
+class SessionListResponse(ApiModel):
+    id: UUID
+    portfolio_id: UUID
+    dataset_path: str
+    dataset_version: str
+    status: str
+    current_date: date | None
+    config: SimulationConfig | None
+    instruments: list[Instrument] = Field(default_factory=list)
+    simulation_available: bool
+    version: int
+    created_at: datetime
+    updated_at: datetime
+
+
 class LifecycleResponse(ApiModel):
     session: SessionResponse
     result: dict[str, Any] | None = None
@@ -246,6 +262,7 @@ class PortfolioPerformanceResponse(ApiModel):
     limit: int
     offset: int
     total: int
+    simulation_available: bool = True
 
 
 class PageResponse(ApiModel, Generic[ItemT]):

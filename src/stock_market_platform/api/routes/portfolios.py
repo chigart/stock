@@ -4,12 +4,13 @@ from datetime import date
 from typing import Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, Request, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from stock_market_platform.api.common import (
     api_error,
+    is_simulation_unavailable_error,
     owned_portfolio,
     portfolio_response,
     rebuild_engine,
@@ -173,7 +174,20 @@ def portfolio_performance(
             offset=offset,
             total=0,
         )
-    engine = rebuild_engine(db, simulation, request.app.state.settings)
+    try:
+        engine = rebuild_engine(db, simulation, request.app.state.settings)
+    except HTTPException as error:
+        if not is_simulation_unavailable_error(error):
+            raise
+        return PortfolioPerformanceResponse(
+            simulation_id=simulation.id,
+            metrics=None,
+            items=[],
+            limit=limit,
+            offset=offset,
+            total=0,
+            simulation_available=False,
+        )
     predicate = SnapshotRecord.session_id == simulation.id
     if start_date is not None:
         predicate = predicate & (SnapshotRecord.trade_date >= start_date)

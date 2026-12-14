@@ -35,13 +35,14 @@ export interface Portfolio {
   id: string;
   name: string;
   starting_cash: string;
-  cash: string;
-  market_value: string;
-  equity: string;
-  realized_pnl: string;
-  unrealized_pnl: string;
+  cash: string | null;
+  market_value: string | null;
+  equity: string | null;
+  realized_pnl: string | null;
+  unrealized_pnl: string | null;
   holdings: Position[];
   instruments: Instrument[];
+  simulation_available: boolean;
   created_at: string;
 }
 
@@ -134,6 +135,21 @@ export interface SimulationSession {
   updated_at: string;
 }
 
+export interface SimulationListItem {
+  id: string;
+  portfolio_id: string;
+  dataset_path: string;
+  dataset_version: string;
+  status: SimulationSession["status"];
+  current_date: string | null;
+  config: SimulationConfig | null;
+  instruments: Instrument[];
+  simulation_available: boolean;
+  version: number;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface QuickStartPreset {
   id: string;
   title: string;
@@ -183,6 +199,7 @@ export interface PortfolioPerformance {
   limit: number;
   offset: number;
   total: number;
+  simulation_available: boolean;
 }
 
 export interface SessionCreateRequest {

@@ -85,6 +85,14 @@ the deterministic engine by replaying the commands and rejects a session if
 its pinned manifest changes. Session mutations lock the PostgreSQL session row,
 preventing conflicting advances or order operations across API workers.
 
+Session and portfolio collection responses remain available when a saved
+simulation's pinned manifest no longer matches the active Gold dataset. Such
+session list items set `simulation_available` to `false`; portfolio balances
+are `null` and `simulation_available` is `false` when its latest simulation
+cannot be reconstructed. These sessions remain persisted but cannot be resumed
+or replayed against a different dataset. New simulations can use the active
+dataset without deleting the old records.
+
 The quick-start options endpoint exposes only built-in eras fully covered by
 the current Gold dataset: the dot-com bubble (2000-03-10–2002-10-09), global
 financial crisis (2007-10-09–2009-03-09), and COVID-19 crash

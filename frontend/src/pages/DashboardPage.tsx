@@ -4,7 +4,7 @@ import { api } from "../api/client";
 import type {
   Portfolio,
   QuickStartOptions,
-  SimulationSession,
+  SimulationListItem,
 } from "../api/types";
 import { useAuth } from "../auth/AuthContext";
 import { MarketScene } from "../components/MarketScene";
@@ -16,7 +16,7 @@ export function DashboardPage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const [portfolios, setPortfolios] = useState<Portfolio[]>([]);
-  const [sessions, setSessions] = useState<SimulationSession[]>([]);
+  const [sessions, setSessions] = useState<SimulationListItem[]>([]);
   const [options, setOptions] = useState<QuickStartOptions | null>(null);
   const [selectedPortfolio, setSelectedPortfolio] = useState(
     searchParams.get("portfolio") ?? "",
@@ -235,33 +235,47 @@ export function DashboardPage() {
             ) : (
               <div className="session-list">
                 {sessions.map((session) => {
-                const instruments = session.instruments ?? [];
-                const symbols = instruments
+                  const instruments = session.instruments ?? [];
+                  const symbols = instruments
                     .slice(0, 3)
                     .map((instrument) => instrument.symbol);
-                  return (
+                  const config = session.config;
+                  const simulationAvailable =
+                    session.simulation_available && config !== null;
+                  const content = (
+                    <>
+                      <span className={`status-dot status-${session.status}`} />
+                      <span className="session-row-main">
+                        <strong>
+                          {!simulationAvailable
+                            ? "Saved simulation"
+                            : symbols.length
+                              ? `${symbols.join(", ")}${instruments.length > 3 ? "…" : ""}`
+                              : `${config?.instrument_keys.length ?? 0} stocks`}
+                        </strong>
+                        <span>
+                          {simulationAvailable && config
+                            ? `${formatDate(session.current_date)} · ${formatDate(config.start_date)} to ${formatDate(config.end_date)}`
+                            : "Historical data changed; this simulation is unavailable."}
+                        </span>
+                      </span>
+                      <span className="status-pill">
+                        {simulationAvailable ? session.status : "Unavailable"}
+                      </span>
+                    </>
+                  );
+                  return simulationAvailable ? (
                     <Link
                       className="session-row"
                       to={`/sessions/${session.id}`}
                       key={session.id}
                     >
-                      <span className={`status-dot status-${session.status}`} />
-                      <span className="session-row-main">
-                        <strong>
-                          {symbols.length
-                            ? `${symbols.join(", ")}${instruments.length > 3 ? "…" : ""}`
-                            : `${session.config.instrument_keys.length.toLocaleString()} stocks`}
-                        </strong>
-                        <span>
-                          {formatDate(session.current_date)} ·{" "}
-                          {formatDate(session.config.start_date)} to{" "}
-                          {formatDate(session.config.end_date)}
-                        </span>
-                      </span>
-                      <span className={`status-pill status-${session.status}`}>
-                        {session.status}
-                      </span>
+                      {content}
                     </Link>
+                  ) : (
+                    <div className="session-row" key={session.id}>
+                      {content}
+                    </div>
                   );
                 })}
               </div>
@@ -279,8 +293,18 @@ export function DashboardPage() {
                     key={portfolio.id}
                     to={`/portfolios/${portfolio.id}`}
                   >
-                    <span><strong>{portfolio.name}</strong><small>Portfolio</small></span>
-                    <strong>{formatCurrency(portfolio.equity)} →</strong>
+                      <span>
+                        <strong>{portfolio.name}</strong>
+                        <small>
+                          {portfolio.simulation_available
+                            ? "Portfolio"
+                            : "Latest simulation unavailable"}
+                        </small>
+                      </span>
+                      <strong>
+                        {formatCurrency(portfolio.equity)}
+                        {portfolio.simulation_available ? " →" : ""}
+                      </strong>
                   </Link>
                 ))}
               </div>

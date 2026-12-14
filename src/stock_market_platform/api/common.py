@@ -30,6 +30,14 @@ def api_error(code: str, message: str, status_code: int) -> HTTPException:
     )
 
 
+def is_simulation_unavailable_error(error: HTTPException) -> bool:
+    return (
+        error.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+        and isinstance(error.detail, dict)
+        and error.detail.get("code") == "simulation_unavailable"
+    )
+
+
 def owned_portfolio(
     db: Session,
     portfolio_id: UUID,
@@ -105,7 +113,25 @@ def portfolio_response(
             instruments=[],
             created_at=portfolio.created_at,
         )
-    engine = rebuild_engine(db, simulation, settings)
+    try:
+        engine = rebuild_engine(db, simulation, settings)
+    except HTTPException as error:
+        if not is_simulation_unavailable_error(error):
+            raise
+        return PortfolioResponse(
+            id=portfolio.id,
+            name=portfolio.name,
+            starting_cash=portfolio.starting_cash,
+            cash=None,
+            market_value=None,
+            equity=None,
+            realized_pnl=None,
+            unrealized_pnl=None,
+            holdings=[],
+            instruments=[],
+            simulation_available=False,
+            created_at=portfolio.created_at,
+        )
     latest = engine.snapshots[-1] if engine.snapshots else None
     return PortfolioResponse(
         id=portfolio.id,

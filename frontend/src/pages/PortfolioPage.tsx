@@ -4,7 +4,7 @@ import { api } from "../api/client";
 import type {
   Portfolio,
   PortfolioPerformance,
-  SimulationSession,
+  SimulationListItem,
 } from "../api/types";
 import { useAuth } from "../auth/AuthContext";
 import { LineChart, type ChartPoint } from "../components/LineChart";
@@ -27,7 +27,7 @@ export function PortfolioPage() {
   const { token } = useAuth();
   const [portfolio, setPortfolio] = useState<Portfolio | null>(null);
   const [performance, setPerformance] = useState<PortfolioPerformance | null>(null);
-  const [sessions, setSessions] = useState<SimulationSession[]>([]);
+  const [sessions, setSessions] = useState<SimulationListItem[]>([]);
   const [name, setName] = useState("");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -97,7 +97,9 @@ export function PortfolioPage() {
           <h1>{portfolio.name}</h1>
           <p className="page-subtitle">
             Created {formatDate(portfolio.created_at.slice(0, 10))} ·{" "}
-            {portfolio.holdings.length} holdings
+            {portfolio.simulation_available
+              ? `${portfolio.holdings.length} holdings`
+              : "Latest simulation unavailable"}
           </p>
         </div>
         <Link
@@ -107,6 +109,9 @@ export function PortfolioPage() {
           New simulation
         </Link>
       </section>
+      {!portfolio.simulation_available && (
+        <ErrorMessage message="This portfolio's latest simulation uses a different historical dataset. Its saved balances are unavailable, but you can start a new simulation with the current dataset." />
+      )}
       {error && <ErrorMessage message={error} />}
       <section className="metric-grid metric-grid-five">
         <MetricCard label="Equity" value={formatCurrency(portfolio.equity)} />
@@ -181,22 +186,44 @@ export function PortfolioPage() {
             <div className="session-list">
               {sessions.map((session) => {
                 const instruments = session.instruments ?? [];
-                return (
-                  <Link className="session-row" to={`/sessions/${session.id}`} key={session.id}>
+                const config = session.config;
+                const simulationAvailable =
+                  session.simulation_available && config !== null;
+                const content = (
+                  <>
                     <span className={`status-dot status-${session.status}`} />
                     <span className="session-row-main">
                       <strong>
-                        {instruments.length
+                        {!simulationAvailable
+                          ? "Saved simulation"
+                          : instruments.length
                           ? instruments
                               .slice(0, 3)
                               .map((instrument) => instrument.symbol)
                               .join(", ")
-                          : `${session.config.instrument_keys.length.toLocaleString()} stocks`}
+                          : `${config?.instrument_keys.length ?? 0} stocks`}
                       </strong>
-                      <span>{formatDate(session.current_date)} · {session.status}</span>
+                      <span>
+                        {simulationAvailable && config
+                          ? `${formatDate(session.current_date)} · ${session.status}`
+                          : "Historical data changed; this simulation is unavailable."}
+                      </span>
                     </span>
-                    <span className="row-arrow">→</span>
+                    {simulationAvailable ? (
+                      <span className="row-arrow">→</span>
+                    ) : (
+                      <span className="status-pill">Unavailable</span>
+                    )}
+                  </>
+                );
+                return simulationAvailable ? (
+                  <Link className="session-row" to={`/sessions/${session.id}`} key={session.id}>
+                    {content}
                   </Link>
+                ) : (
+                  <div className="session-row" key={session.id}>
+                    {content}
+                  </div>
                 );
               })}
             </div>

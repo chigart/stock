@@ -5,12 +5,13 @@ from decimal import Decimal
 from typing import Any, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from stock_market_platform.api.common import (
     api_error,
+    is_simulation_unavailable_error,
     owned_portfolio,
     owned_session,
     rebuild_engine,
@@ -32,6 +33,7 @@ from stock_market_platform.api.schemas import (
     QuickStartRequest,
     SessionConfigure,
     SessionCreate,
+    SessionListResponse,
     SessionResponse,
 )
 from stock_market_platform.api.security import get_current_user
@@ -405,7 +407,7 @@ def create_session(
     return session_summary(simulation, engine)
 
 
-@router.get("/sessions", response_model=PageResponse[SessionResponse])
+@router.get("/sessions", response_model=PageResponse[SessionListResponse])
 def list_sessions(
     request: Request,
     user: User = Depends(get_current_user),
@@ -418,7 +420,7 @@ def list_sessions(
         alias="status",
     ),
     sort_order: Literal["asc", "desc"] = "desc",
-) -> PageResponse[SessionResponse]:
+) -> PageResponse[SessionListResponse]:
     predicate = Portfolio.user_id == user.id
     session_predicate = SimulationSession.status == session_status if session_status else None
     if session_predicate is not None:
@@ -446,17 +448,47 @@ def list_sessions(
             .limit(limit)
         )
     )
-    return PageResponse[SessionResponse](
-        items=[
-            SessionResponse.model_validate(
-                session_summary(
-                    row,
-                    rebuild_engine(db, row, request.app.state.settings),
-                    include_instruments=False,
+    items: list[SessionListResponse] = []
+    for row in rows:
+        try:
+            engine = rebuild_engine(db, row, request.app.state.settings)
+        except HTTPException as error:
+            if not is_simulation_unavailable_error(error):
+                raise
+            items.append(
+                SessionListResponse(
+                    id=row.id,
+                    portfolio_id=row.portfolio_id,
+                    dataset_path=row.dataset_path,
+                    dataset_version=row.dataset_version,
+                    status=row.status,
+                    current_date=row.current_date,
+                    config=None,
+                    simulation_available=False,
+                    version=row.version,
+                    created_at=row.created_at,
+                    updated_at=row.updated_at,
                 )
             )
-            for row in rows
-        ],
+            continue
+        items.append(
+            SessionListResponse(
+                id=row.id,
+                portfolio_id=row.portfolio_id,
+                dataset_path=row.dataset_path,
+                dataset_version=row.dataset_version,
+                status=engine.status.value,
+                current_date=engine.current_date,
+                config=engine.config,
+                instruments=engine.instruments,
+                simulation_available=True,
+                version=row.version,
+                created_at=row.created_at,
+                updated_at=row.updated_at,
+            )
+        )
+    return PageResponse[SessionListResponse](
+        items=items,
         limit=limit,
         offset=offset,
         total=total,

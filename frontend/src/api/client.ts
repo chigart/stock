@@ -10,6 +10,7 @@ import type {
   QuickStartOptions,
   QuickStartRequest,
   SessionCreateRequest,
+  SimulationListItem,
   SimulationSession,
   TokenResponse,
   User,
@@ -133,7 +134,7 @@ export const api = {
       token,
     );
   },
-  sessions(token: string): Promise<Page<SimulationSession>> {
+  sessions(token: string): Promise<Page<SimulationListItem>> {
     return request("/api/v1/sessions?limit=8", {}, token);
   },
   session(id: string, token: string): Promise<SimulationSession> {
