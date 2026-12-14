@@ -216,6 +216,10 @@ versioned Gold Parquet releases are checksum-verified and transferred to the
 operator's local PC over SSH. No backup schedule or automatic off-site transfer
 is configured.
 
+Grafana joins a dedicated bridge network so Docker can bind its UI to VPS
+loopback for SSH-only access. Prometheus and other monitoring services remain
+on the internal monitoring network, and Grafana has no public host port.
+
 ## Local deployment
 
 Docker Compose runs the services on a project bridge network and stores their
