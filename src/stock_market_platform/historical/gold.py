@@ -228,7 +228,10 @@ def _product_query(
         f"WHERE {' AND '.join(conditions)} ORDER BY {product.order_by}"
     )
     if product.yearly_partitioned:
-        query += " SETTINGS do_not_merge_across_partitions_select_final = 1"
+        query += (
+            " SETTINGS do_not_merge_across_partitions_select_final = 1,"
+            " max_final_threads = 1"
+        )
     return query, parameters, applied
 
 

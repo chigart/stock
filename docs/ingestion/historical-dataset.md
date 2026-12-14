@@ -183,8 +183,10 @@ source identity; they do not infer ticker changes, corporate actions, or a
 point-in-time universe. `adjusted_close` is nullable. Monetary fields retain
 the ClickHouse decimal precision, while volume is a whole-number decimal.
 Gold exports from yearly-partitioned ClickHouse tables apply `FINAL` within
-each partition. This preserves replay deduplication because each table's
-sorting key includes the trade date, while avoiding a cross-partition merge.
+each partition with one `FINAL` worker. This preserves replay deduplication
+because each table's sorting key includes the trade date, while avoiding
+cross-partition merges and limiting query memory on constrained ClickHouse
+instances.
 `start_date` and `end_date` are inclusive for daily datasets. Instrument
 performance metrics are full-period mart values; those dates select
 instruments whose observed first/last range overlaps the requested interval.
