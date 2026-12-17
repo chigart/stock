@@ -10,6 +10,10 @@ Built with Python/FastAPI, React/TypeScript, Kafka, Spark Structured Streaming, 
 [![LinkedIn](https://img.shields.io/badge/LinkedIn-0A66C2?style=for-the-badge&logo=linkedin&logoColor=white)](https://www.linkedin.com/in/antmalk/)
 [![MIT License](https://img.shields.io/badge/License-MIT-yellow?style=for-the-badge)](./LICENSE)
 
+![Stock game](./docs/images/1.png)
+
+![Streaming dashboard](./docs/images/2.png)
+
 ## Prerequisites
 
 - Docker Compose v2
