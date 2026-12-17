@@ -270,7 +270,54 @@ class HistoricalSimulation:
             )
             if quantity > available - reserved:
                 return "insufficient available holdings"
+        elif side == OrderSide.BUY:
+            estimate = self._estimated_buy_cost(
+                instrument_key=instrument_key,
+                order_type=order_type,
+                quantity=quantity,
+                limit_price=limit_price,
+            )
+            if estimate is not None:
+                reserved = sum(
+                    (
+                        self._estimated_buy_cost(
+                            instrument_key=order.instrument_key,
+                            order_type=order.order_type,
+                            quantity=order.quantity,
+                            limit_price=order.limit_price,
+                        )
+                        or ZERO
+                    )
+                    for order in self._orders.values()
+                    if order.status == OrderStatus.PENDING
+                    and order.side == OrderSide.BUY
+                )
+                if estimate + reserved > self._portfolio.cash:
+                    return "estimated order cost exceeds available cash"
         return None
+
+    def _estimated_buy_cost(
+        self,
+        *,
+        instrument_key: str,
+        order_type: OrderType,
+        quantity: int,
+        limit_price: Decimal | None,
+    ) -> Decimal | None:
+        with localcontext() as context:
+            context.prec = 100
+            if order_type == OrderType.LIMIT:
+                if limit_price is None:
+                    return None
+                estimated_price = limit_price
+            else:
+                observed_price = self._portfolio.last_price(instrument_key)
+                if observed_price is None:
+                    return None
+                estimated_price = observed_price * (
+                    Decimal("1") + self.config.slippage_bps / SLIPPAGE_DIVISOR
+                )
+            return estimated_price * quantity + self.config.transaction_fee
 
     def cancel_order(self, order_id: str) -> Order:
         if self.status not in (SimulationStatus.RUNNING, SimulationStatus.PAUSED):

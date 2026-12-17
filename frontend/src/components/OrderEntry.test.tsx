@@ -1,9 +1,19 @@
-import { cleanup, fireEvent, render, within } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { SimulationSession } from "../api/types";
+import { api } from "../api/client";
+import type { Execution, Order, SimulationSession } from "../api/types";
 import { OrderEntry } from "./OrderEntry";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 const session: SimulationSession = {
   id: "session-1",
@@ -99,5 +109,71 @@ describe("OrderEntry", () => {
     });
 
     expect(form.getByText(/based on limit price/)).toHaveTextContent("$60.00");
+  });
+
+  it("reconciles a submitted order after persistence replaces its database ID", async () => {
+    const submittedOrder: Order = {
+      id: "database-order-before-advance",
+      session_id: session.id,
+      engine_order_id: "ORD-00000001",
+      instrument_key: "key-a",
+      side: "buy",
+      order_type: "market",
+      quantity: 1,
+      status: "pending",
+      submitted_at: "2025-01-02",
+      payload: { eligible_on: "2025-01-03" },
+    };
+    const refreshedOrder: Order = {
+      ...submittedOrder,
+      id: "database-order-after-advance",
+      status: "filled",
+      payload: {},
+    };
+    const execution: Execution = {
+      id: "execution-1",
+      session_id: session.id,
+      engine_order_id: submittedOrder.engine_order_id,
+      engine_execution_id: "EXE-00000001",
+      instrument_key: "key-a",
+      executed_at: "2025-01-03",
+      side: "buy",
+      quantity: 1,
+      price: "6.13",
+      fee: "0",
+      slippage: "0",
+    };
+    const createOrder = vi
+      .spyOn(api, "createOrder")
+      .mockResolvedValue(submittedOrder);
+    const props = {
+      session,
+      instrumentKey: "key-a",
+      estimatedPrice: "6.13",
+      token: "token",
+      executions: [] as Execution[],
+      onSubmitted: vi.fn(),
+    };
+    const view = render(<OrderEntry {...props} orders={[]} />);
+
+    fireEvent.click(view.getByRole("button", { name: "Buy shares" }));
+    await waitFor(() => expect(createOrder).toHaveBeenCalledOnce());
+
+    view.rerender(
+      <OrderEntry
+        {...props}
+        session={{ ...session, current_date: "2025-01-03" }}
+        orders={[refreshedOrder]}
+        executions={[execution]}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(view.container.querySelectorAll(".trade-result")).toHaveLength(1);
+      expect(view.container.querySelector(".trade-result")).toHaveTextContent(
+        "Filled 1 shares at $6.13 on Jan 3, 2025.",
+      );
+    });
+    expect(view.container.textContent).not.toContain("Waiting for next day");
   });
 });

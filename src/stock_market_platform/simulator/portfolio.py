@@ -34,6 +34,9 @@ class Portfolio:
         position = self._positions.get(instrument_key)
         return position.quantity if position is not None else 0
 
+    def last_price(self, instrument_key: str) -> Decimal | None:
+        return self._last_prices.get(instrument_key)
+
     def apply_execution(self, execution: Execution) -> None:
         with localcontext() as context:
             context.prec = 100

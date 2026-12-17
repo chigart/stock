@@ -33,6 +33,7 @@ def _simulation(
     slippage_bps: str = "0",
     max_quantity: int | None = None,
     instrument_keys: tuple[str, ...] = ("key-a",),
+    simulation_instrument_keys: tuple[str, ...] = ("key-a",),
     benchmark_key: str | None = None,
 ) -> HistoricalSimulation:
     gold_writer(tmp_path, records)
@@ -46,7 +47,7 @@ def _simulation(
         SimulationConfig(
             start_date=DAY_ONE,
             end_date=DAY_THREE,
-            instrument_keys=("key-a",),
+            instrument_keys=simulation_instrument_keys,
             starting_cash=Decimal(starting_cash),
             transaction_fee=Decimal(transaction_fee),
             slippage_bps=Decimal(slippage_bps),
@@ -133,6 +134,65 @@ def test_market_orders_execute_next_session_and_account_for_costs(
     assert len(simulation.executions) == 2
     with pytest.raises(SimulationStateError, match="running"):
         simulation.advance()
+
+
+def test_multiple_buy_orders_reserve_cash_and_create_each_position(
+    tmp_path: Path,
+    gold_writer,
+) -> None:
+    simulation = _simulation(
+        tmp_path,
+        gold_writer,
+        [
+            make_bar("key-a", DAY_ONE, close="10"),
+            make_bar(
+                "key-b", DAY_ONE, open_price="20", high="22", low="19",
+                close="20", category="nyse"
+            ),
+            make_bar("key-a", DAY_TWO, open_price="10", close="10"),
+            make_bar(
+                "key-b", DAY_TWO, open_price="20", high="22", low="19",
+                close="20", category="nyse"
+            ),
+            make_bar("key-a", DAY_THREE),
+            make_bar("key-b", DAY_THREE, category="nyse"),
+        ],
+        starting_cash="1000",
+        instrument_keys=("key-a", "key-b"),
+        simulation_instrument_keys=("key-a", "key-b"),
+    )
+    simulation.start()
+    simulation.advance()
+
+    first_buy = simulation.submit_order(
+        instrument_key="key-a",
+        side=OrderSide.BUY,
+        order_type=OrderType.MARKET,
+        quantity=20,
+    )
+    second_buy = simulation.submit_order(
+        instrument_key="key-b",
+        side=OrderSide.BUY,
+        order_type=OrderType.MARKET,
+        quantity=20,
+    )
+    over_budget = simulation.submit_order(
+        instrument_key="key-b",
+        side=OrderSide.BUY,
+        order_type=OrderType.MARKET,
+        quantity=31,
+    )
+
+    result = simulation.advance()
+
+    assert first_buy.status == OrderStatus.PENDING
+    assert second_buy.status == OrderStatus.PENDING
+    assert over_budget.status == OrderStatus.REJECTED
+    assert len(result.executions) == 2
+    assert {position.instrument_key: position.quantity for position in simulation.positions} == {
+        "key-a": 20,
+        "key-b": 20,
+    }
 
 
 def test_limit_order_uses_favorable_opening_gap_and_respects_limit(

@@ -13,6 +13,7 @@ import { CandlestickChart } from "../components/CandlestickChart";
 import { LineChart, type ChartPoint } from "../components/LineChart";
 import { OrderEntry } from "../components/OrderEntry";
 import { OrderHistory } from "../components/OrderHistory";
+import { OrderStatusList } from "../components/OrderStatusList";
 import { ErrorMessage, LoadingMessage } from "../components/StatusMessage";
 import {
   errorMessage,
@@ -137,17 +138,6 @@ export function SessionPage() {
     : null;
   const currentBar = session?.current_market_data[activeInstrument];
   const displayedBar = currentBar ?? marketHistory.at(-1);
-  const latestOrder = orders.at(-1);
-  const latestExecution = latestOrder
-    ? executions.find(
-        (execution) => execution.engine_order_id === latestOrder.engine_order_id,
-      )
-    : undefined;
-  const eligibleOn =
-    typeof latestOrder?.payload.eligible_on === "string"
-      ? latestOrder.payload.eligible_on
-      : null;
-
   async function runAction(action: "start" | "pause" | "resume" | "advance" | "finish") {
     if (!token) return;
     setBusyAction(action);
@@ -346,38 +336,13 @@ export function SessionPage() {
                     ? "Stocks appear here as soon as the current market day has observed prices."
                     : "Resume the game when you’re ready to trade again."}
               </p>
-              {latestOrder && (
-                <div className="trade-result">
-                  <div className="trade-result-heading">
-                    <strong>
-                      {latestOrder.side === "buy" ? "Buy" : "Sell"}{" "}
-                      {instrumentSymbol(
-                        session.instruments,
-                        latestOrder.instrument_key,
-                      )}
-                    </strong>
-                    <span
-                      className={`status-pill status-${latestOrder.status}`}
-                    >
-                      {latestOrder.status === "pending"
-                        ? "Waiting for next day"
-                        : latestOrder.status}
-                    </span>
-                  </div>
-                  {latestExecution ? (
-                    <p>
-                      Filled {latestExecution.quantity.toLocaleString()} shares
-                      at <strong>{formatCurrency(latestExecution.price)}</strong>
-                      {" "}on {formatDate(latestExecution.executed_at)}.
-                    </p>
-                  ) : latestOrder.status === "pending" ? (
-                    <p>
-                      Queued
-                      {eligibleOn ? ` for ${formatDate(eligibleOn)}` : " for the next trading day"}.
-                    </p>
-                  ) : null}
-                </div>
-              )}
+              <OrderStatusList
+                orders={orders}
+                executions={executions}
+                instruments={session.instruments}
+                currentDate={session.current_date}
+                latestOrderId={orders.at(-1)?.id}
+              />
             </section>
           )}
 

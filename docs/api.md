@@ -113,8 +113,14 @@ API process to avoid duplicate large scans under concurrent requests.
 
 Orders intentionally remain pending until the next observed market session.
 They execute at that session's opening price; the UI explains the scheduled
-date before advancing and shows the actual fill price in the trade area after
-execution.
+date before advancing and shows the actual fill price in the trade area on the
+execution day. Pending buys reserve estimated cash: market orders use the
+latest observed close with configured slippage, and limit orders use their
+limit price; transaction fees are included. Before a market close has been
+observed, no estimate-based reservation is applied. Since the next opening
+price can gap beyond the estimate, the execution-time cash check remains
+authoritative and may reject an order. Filled orders leave the game status area
+after the next market-day advance but remain in detailed trade history.
 
 Portfolio cash, equity, P&L, and holdings reflect the latest simulation
 associated with that portfolio; before the first simulation, they reflect its

@@ -9,10 +9,10 @@ import type {
 import {
   errorMessage,
   formatCurrency,
-  formatDate,
   instrumentSymbol,
 } from "../lib/format";
 import { ErrorMessage } from "./StatusMessage";
+import { OrderStatusList } from "./OrderStatusList";
 
 export function OrderEntry({
   session,
@@ -76,22 +76,13 @@ export function OrderEntry({
     }
   }
 
-  const latestOrder = submittedOrder
-    ? orders.find((order) => order.id === submittedOrder.id) ?? submittedOrder
-    : orders.at(-1) ?? null;
-  const latestExecution = latestOrder
-    ? executions.find(
-        (execution) => execution.engine_order_id === latestOrder.engine_order_id,
-      )
-    : undefined;
-  const eligibleOn =
-    typeof latestOrder?.payload.eligible_on === "string"
-      ? latestOrder.payload.eligible_on
-      : null;
-  const rejectionReason =
-    typeof latestOrder?.payload.reason === "string"
-      ? latestOrder.payload.reason
-      : null;
+  const displayedOrders =
+    submittedOrder &&
+    !orders.some(
+      (order) => order.engine_order_id === submittedOrder.engine_order_id,
+    )
+      ? [...orders, submittedOrder]
+      : orders;
   const referencePrice =
     orderType === "limit" ? Number(limitPrice) : Number(estimatedPrice);
   const estimatedTotal =
@@ -185,40 +176,13 @@ export function OrderEntry({
       <button className="button button-primary button-wide" disabled={submitting}>
         {submitting ? "Placing trade…" : side === "buy" ? "Buy shares" : "Sell shares"}
       </button>
-      {latestOrder && (
-        <div
-          className={`trade-result trade-result-${latestOrder.status}`}
-          role="status"
-          aria-live="polite"
-        >
-          <div className="trade-result-heading">
-            <strong>
-              {latestOrder.side === "buy" ? "Buy" : "Sell"}{" "}
-              {instrumentSymbol(session.instruments, latestOrder.instrument_key)}
-            </strong>
-            <span className={`status-pill status-${latestOrder.status}`}>
-              {latestOrder.status === "pending"
-                ? "Waiting for next day"
-                : latestOrder.status}
-            </span>
-          </div>
-          {latestExecution ? (
-            <p>
-              Filled {latestExecution.quantity.toLocaleString()} shares at{" "}
-              <strong>{formatCurrency(latestExecution.price)}</strong> on{" "}
-              {formatDate(latestExecution.executed_at)}.
-            </p>
-          ) : latestOrder.status === "pending" ? (
-            <p>
-              Your order is queued
-              {eligibleOn ? ` for ${formatDate(eligibleOn)}` : " for the next trading day"}.
-              Advance the day to see the actual opening price here.
-            </p>
-          ) : (
-            <p>{rejectionReason ?? "This trade could not be completed."}</p>
-          )}
-        </div>
-      )}
+      <OrderStatusList
+        orders={displayedOrders}
+        executions={executions}
+        instruments={session.instruments}
+        currentDate={session.current_date}
+        latestOrderId={orders.at(-1)?.id ?? submittedOrder?.id}
+      />
     </form>
   );
 }

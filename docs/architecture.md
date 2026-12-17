@@ -160,6 +160,9 @@ commands/results in PostgreSQL, and reconstructs sessions through deterministic
 command replay. It pins the Gold manifest version for recovery; ClickHouse
 remains dedicated to analytical market data served by separate read-only API
 endpoints. Neither the engine nor simulation history queries read ClickHouse.
+Pending buy orders reserve estimated cash from the latest observed close for
+market orders or the limit price for limit orders; actual opening fills are
+still checked against available cash.
 The React frontend uses the versioned API and does not calculate authoritative
 financial values.
 
