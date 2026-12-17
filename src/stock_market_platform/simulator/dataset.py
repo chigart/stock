@@ -1,6 +1,5 @@
 """Validated, bounded-memory access to Gold game-ready daily bars."""
 
-import hashlib
 import json
 from bisect import bisect_left
 from collections.abc import Mapping
@@ -11,8 +10,11 @@ from threading import RLock
 from types import MappingProxyType
 
 import pyarrow as pa
+import pyarrow.compute as pc
+import pyarrow.dataset as ds
 import pyarrow.parquet as pq
 
+from stock_market_platform.simulator.gold_validation import verify_dataset_file
 from stock_market_platform.simulator.models import (
     DailyBar,
     DatasetInspection,
@@ -137,43 +139,6 @@ def _resolve_dataset_path(gold_root: Path, relative_path: object) -> Path:
     return resolved
 
 
-def _verify_dataset_file(
-    path: Path,
-    entry: Mapping[str, object],
-) -> pq.ParquetFile:
-    expected_checksum = entry.get("sha256")
-    if (
-        not isinstance(expected_checksum, str)
-        or len(expected_checksum) != 64
-        or any(character not in "0123456789abcdef" for character in expected_checksum)
-    ):
-        raise ValueError("Gold dataset entry has an invalid SHA-256 checksum")
-    digest = hashlib.sha256()
-    try:
-        with path.open("rb") as dataset_file:
-            while chunk := dataset_file.read(1024 * 1024):
-                digest.update(chunk)
-    except OSError as error:
-        raise ValueError(f"Cannot read Gold dataset {path}: {error}") from error
-    if digest.hexdigest() != expected_checksum:
-        raise ValueError(f"Gold dataset checksum mismatch: {path}")
-
-    try:
-        parquet_file = pq.ParquetFile(path)
-    except (OSError, pa.ArrowException) as error:
-        raise ValueError(f"Cannot open Gold Parquet dataset {path}: {error}") from error
-    if not parquet_file.schema_arrow.equals(_EXPECTED_SCHEMA, check_metadata=False):
-        raise ValueError(f"Gold game_daily_bars schema mismatch: {path}")
-    expected_rows = entry.get("rows_written")
-    if (
-        not isinstance(expected_rows, int)
-        or expected_rows < 0
-        or parquet_file.metadata.num_rows != expected_rows
-    ):
-        raise ValueError(f"Gold dataset row count mismatch: {path}")
-    return parquet_file
-
-
 def _dataset_cache_identity(path: Path) -> tuple[int, int, int, int, int]:
     stat = path.stat()
     return (
@@ -248,52 +213,68 @@ def rank_gold_instruments_by_volume(
     manifest = _read_manifest(resolved_root)
     entry = _select_entry(manifest, dataset_path)
     path = _resolve_dataset_path(resolved_root, entry.get("relative_path"))
-    parquet_file = _verify_dataset_file(path, entry)
-    row_groups = _market_data_row_groups(
-        parquet_file, instrument_keys, start_date, end_date
+    verify_dataset_file(
+        path,
+        entry,
+        _EXPECTED_SCHEMA,
+        _dataset_cache_identity(path),
+    )
+    scanner = ds.dataset(path, format="parquet").scanner(
+        columns=["trade_date", "instrument_key", "volume"],
+        filter=(ds.field("trade_date") >= start_date)
+        & (ds.field("trade_date") <= end_date),
+        batch_size=_MARKET_DATA_SCAN_BATCH_SIZE,
+        use_threads=False,
     )
     requested = set(instrument_keys)
     volumes: dict[str, int] = {}
-    for batch in parquet_file.iter_batches(
-        batch_size=_MARKET_DATA_SCAN_BATCH_SIZE,
-        columns=("trade_date", "instrument_key", "volume"),
-        row_groups=row_groups,
-        use_threads=False,
-    ):
-        for row in batch.to_pylist():
-            key = row["instrument_key"]
-            if (
-                key in requested
-                and start_date <= row["trade_date"] <= end_date
-            ):
-                volumes[key] = volumes.get(key, 0) + int(row["volume"])
+    for batch in scanner.to_batches():
+        volume_table = pa.table(
+            {
+                "instrument_key": batch["instrument_key"],
+                "volume": pc.cast(batch["volume"], pa.decimal256(76, 0)),
+            }
+        )
+        batch_volumes = volume_table.group_by(
+            "instrument_key",
+            use_threads=False,
+        ).aggregate([("volume", "sum")])
+        for key, volume in zip(
+            batch_volumes["instrument_key"].to_pylist(),
+            batch_volumes["volume_sum"].to_pylist(),
+        ):
+            if key in requested:
+                volumes[key] = volumes.get(key, 0) + int(volume)
     return tuple(sorted(volumes, key=lambda key: (-volumes[key], key)))
 
 
 def _market_data_row_groups(
-        parquet_file: pq.ParquetFile,
-        instrument_keys: tuple[str, ...],
-        start_date: date,
-        end_date: date,
+    parquet_file: pq.ParquetFile,
+    instrument_keys: tuple[str, ...],
+    start_date: date,
+    end_date: date,
 ) -> tuple[int, ...]:
-        requested_keys = tuple(sorted(instrument_keys))
-        key_column = parquet_file.schema_arrow.get_field_index("instrument_key")
-        date_column = parquet_file.schema_arrow.get_field_index("trade_date")
-        row_groups: list[int] = []
-        for index in range(parquet_file.metadata.num_row_groups):
-            group = parquet_file.metadata.row_group(index)
-            key_stats = group.column(key_column).statistics
-            if key_stats is not None and key_stats.has_min_max:
-                position = bisect_left(requested_keys, key_stats.min)
-                if position == len(requested_keys) or requested_keys[position] > key_stats.max:
-                    continue
-            date_stats = group.column(date_column).statistics
-            if date_stats is not None and date_stats.has_min_max and (
-                date_stats.max < start_date or date_stats.min > end_date
+    requested_keys = tuple(sorted(instrument_keys))
+    key_column = parquet_file.schema_arrow.get_field_index("instrument_key")
+    date_column = parquet_file.schema_arrow.get_field_index("trade_date")
+    row_groups: list[int] = []
+    for index in range(parquet_file.metadata.num_row_groups):
+        group = parquet_file.metadata.row_group(index)
+        key_stats = group.column(key_column).statistics
+        if key_stats is not None and key_stats.has_min_max:
+            position = bisect_left(requested_keys, key_stats.min)
+            if (
+                position == len(requested_keys)
+                or requested_keys[position] > key_stats.max
             ):
                 continue
-            row_groups.append(index)
-        return tuple(row_groups)
+        date_stats = group.column(date_column).statistics
+        if date_stats is not None and date_stats.has_min_max and (
+            date_stats.max < start_date or date_stats.min > end_date
+        ):
+            continue
+        row_groups.append(index)
+    return tuple(row_groups)
 
 
 # File identity changes invalidate the bounded cache after a dataset replacement.
@@ -310,9 +291,11 @@ def _load_gold_market_data_cached(
     file_identity: tuple[int, int, int, int, int],
 ) -> HistoricalMarketData:
     path = Path(dataset_file)
-    parquet_file = _verify_dataset_file(
+    parquet_file = verify_dataset_file(
         path,
         {"sha256": checksum, "rows_written": rows_written},
+        _EXPECTED_SCHEMA,
+        file_identity,
     )
     requested = set(instrument_keys)
     row_groups = _market_data_row_groups(
@@ -430,9 +413,11 @@ def _inspect_gold_dataset_cached(
     file_identity: tuple[int, int, int, int, int],
 ) -> DatasetInspection:
     path = Path(dataset_file)
-    parquet_file = _verify_dataset_file(
+    parquet_file = verify_dataset_file(
         path,
         {"sha256": checksum, "rows_written": rows_written},
+        _EXPECTED_SCHEMA,
+        file_identity,
     )
     instrument_metadata: dict[str, tuple[str, str, str]] = {}
     first_dates: dict[str, date] = {}
@@ -449,11 +434,26 @@ def _inspect_gold_dataset_cached(
         ),
         use_threads=False,
     ):
-        for row in batch.to_pylist():
+        batch_sessions = (
+            pa.Table.from_batches([batch])
+            .group_by("trade_date", use_threads=False)
+            .aggregate([])["trade_date"]
+            .to_pylist()
+        )
+        if any(not isinstance(trade_date, date) for trade_date in batch_sessions):
+            raise ValueError("Gold game_daily_bars row has invalid trade_date")
+        sessions.update(batch_sessions)
+        summary = pa.Table.from_batches([batch]).group_by(
+            ("instrument_key", "source_dataset", "category", "symbol"),
+            use_threads=False,
+        ).aggregate(
+            [
+                ("trade_date", "min"),
+                ("trade_date", "max"),
+            ]
+        )
+        for row in summary.to_pylist():
             key = row["instrument_key"]
-            trade_date = row["trade_date"]
-            if not isinstance(trade_date, date):
-                raise ValueError("Gold game_daily_bars row has invalid trade_date")
             metadata = (
                 row["source_dataset"],
                 row["category"],
@@ -462,9 +462,12 @@ def _inspect_gold_dataset_cached(
             previous = instrument_metadata.setdefault(key, metadata)
             if previous != metadata:
                 raise ValueError(f"Inconsistent instrument metadata for {key}")
-            first_dates[key] = min(first_dates.get(key, trade_date), trade_date)
-            last_dates[key] = max(last_dates.get(key, trade_date), trade_date)
-            sessions.add(trade_date)
+            first_date = row["trade_date_min"]
+            last_date = row["trade_date_max"]
+            if not isinstance(first_date, date) or not isinstance(last_date, date):
+                raise ValueError("Gold game_daily_bars row has invalid trade_date")
+            first_dates[key] = min(first_dates.get(key, first_date), first_date)
+            last_dates[key] = max(last_dates.get(key, last_date), last_date)
     if not sessions:
         raise ValueError("Gold game_daily_bars dataset is empty")
     return DatasetInspection(

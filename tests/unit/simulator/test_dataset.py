@@ -2,6 +2,7 @@ import hashlib
 import json
 from collections.abc import MutableMapping
 from datetime import date
+from decimal import Decimal
 from pathlib import Path
 
 import pyarrow as pa
@@ -11,6 +12,7 @@ import pytest
 import stock_market_platform.simulator.dataset as dataset_module
 from stock_market_platform.simulator.dataset import (
     _market_data_row_groups,
+    inspect_gold_dataset,
     load_gold_market_data,
     rank_gold_instruments_by_volume,
 )
@@ -79,6 +81,80 @@ def test_rank_gold_instruments_by_volume_uses_range_and_stable_ties(
     )
 
     assert ranked == ("key-b", "key-c", "key-a")
+
+
+def test_rank_gold_instruments_sums_volume_beyond_decimal128_precision(
+    tmp_path: Path,
+    gold_writer,
+) -> None:
+    large_volume = Decimal("9" * 38)
+    gold_writer(
+        tmp_path,
+        [
+            make_bar("key-a", date(2020, 1, 2), volume=str(large_volume)),
+            make_bar("key-a", date(2020, 1, 3), volume=str(large_volume)),
+            make_bar("key-b", date(2020, 1, 2), volume=str(large_volume)),
+        ],
+    )
+
+    ranked = rank_gold_instruments_by_volume(
+        tmp_path,
+        instrument_keys=("key-a", "key-b"),
+        start_date=date(2020, 1, 2),
+        end_date=date(2020, 1, 3),
+    )
+
+    assert ranked == ("key-a", "key-b")
+
+
+def test_rank_gold_instruments_rechecks_checksum_after_file_replacement(
+    tmp_path: Path,
+    gold_writer,
+) -> None:
+    dataset = gold_writer(tmp_path, [make_bar("key-a", date(2020, 1, 2))])
+    rank_gold_instruments_by_volume(
+        tmp_path,
+        instrument_keys=("key-a",),
+        start_date=date(2020, 1, 2),
+        end_date=date(2020, 1, 2),
+    )
+    with dataset.open("ab") as output:
+        output.write(b"changed")
+
+    with pytest.raises(ValueError, match="checksum mismatch"):
+        rank_gold_instruments_by_volume(
+            tmp_path,
+            instrument_keys=("key-a",),
+            start_date=date(2020, 1, 2),
+            end_date=date(2020, 1, 2),
+        )
+
+
+def test_inspect_gold_dataset_aggregates_instrument_coverage(
+    tmp_path: Path,
+    gold_writer,
+) -> None:
+    gold_writer(
+        tmp_path,
+        [
+            make_bar("key-a", date(2020, 1, 2)),
+            make_bar("key-a", date(2020, 1, 3)),
+            make_bar("key-b", date(2020, 1, 3)),
+        ],
+    )
+
+    inspection = inspect_gold_dataset(tmp_path)
+
+    assert inspection.session_count == 2
+    assert inspection.first_session == date(2020, 1, 2)
+    assert inspection.last_session == date(2020, 1, 3)
+    assert [
+        (coverage.instrument.instrument_key, coverage.first_date, coverage.last_date)
+        for coverage in inspection.instruments
+    ] == [
+        ("key-a", date(2020, 1, 2), date(2020, 1, 3)),
+        ("key-b", date(2020, 1, 3), date(2020, 1, 3)),
+    ]
 
 
 def test_load_gold_rejects_checksum_mismatch(tmp_path: Path, gold_writer) -> None:

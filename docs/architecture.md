@@ -171,10 +171,13 @@ chart shows daily OHLC candlesticks for the latest 30 calendar days of
 observed bars. Gold
 inspection and market-data objects use a bounded process-local cache keyed by
 file identity. Market-data scans prune Parquet row groups with key/date
-statistics, read remaining rows in bounded batches, and keep a single
-per-session bar index; only the latest selection is retained in the loader
-cache. Cache misses are serialized per API process, and pinned manifest checks
-plus full checksum/schema/row validation remain in force.
+statistics, read remaining rows in bounded batches, and aggregate exact volume
+rankings with Arrow rather than materializing each row in Python. Checksum
+verification is cached by file identity so unchanged data is not re-hashed on
+every quick start; replacements invalidate the cache. The loader keeps a
+single per-session bar index and only the latest selection in its cache.
+Cache misses are serialized per API process, and pinned manifest checks plus
+full checksum/schema/row validation remain in force.
 
 ## Historical batch data flow
 
