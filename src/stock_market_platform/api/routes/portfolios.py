@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from stock_market_platform.api.common import (
     api_error,
     is_simulation_unavailable_error,
+    lightweight_portfolio_response,
     owned_portfolio,
     portfolio_response,
     rebuild_engine,
@@ -72,7 +73,7 @@ def list_portfolios(
         .order_by(Portfolio.created_at, Portfolio.id)
     )
     return [
-        portfolio_response(db, portfolio, request.app.state.settings)
+        lightweight_portfolio_response(db, portfolio, request.app.state.settings)
         for portfolio in portfolios
     ]
 

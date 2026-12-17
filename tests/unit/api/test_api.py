@@ -7,13 +7,12 @@ from sqlalchemy import create_engine
 from sqlalchemy.engine import Engine
 from sqlalchemy.pool import StaticPool
 
+from stock_market_platform.api import common as api_common
 from stock_market_platform.api.app import create_app
 from stock_market_platform.api.config import ApiSettings
 from stock_market_platform.api.database import create_session_factory
 from stock_market_platform.api.models import Base
-from stock_market_platform.api.routes.sessions import (
-    _select_quick_start_instrument_keys,
-)
+from stock_market_platform.api.routes import sessions as session_routes
 from tests.unit.simulator.conftest import make_bar, write_gold
 
 
@@ -60,15 +59,6 @@ def _register_and_login(client: TestClient, email: str) -> str:
     )
     assert response.status_code == 200
     return response.json()["access_token"]
-
-
-def test_quick_start_instrument_selection_is_capped_in_activity_order() -> None:
-    instrument_keys = tuple(f"key-{index:04d}" for index in range(150))
-
-    selected = _select_quick_start_instrument_keys(instrument_keys)
-
-    assert len(selected) == 100
-    assert selected == instrument_keys[:100]
 
 
 def test_opaque_token_logout_and_portfolio_ownership(tmp_path) -> None:
@@ -403,7 +393,10 @@ def test_market_history_includes_pre_session_context_without_advancing_clock(
         database_engine.dispose()
 
 
-def test_quick_start_creates_starter_portfolio_and_running_game(tmp_path) -> None:
+def test_quick_start_creates_starter_portfolio_and_running_game(
+    tmp_path,
+    monkeypatch,
+) -> None:
     client, database_engine, _ = _client(tmp_path, with_dataset=True)
     try:
         write_gold(
@@ -448,11 +441,22 @@ def test_quick_start_creates_starter_portfolio_and_running_game(tmp_path) -> Non
             assert session["config"]["instrument_keys"] == ["key-b", "key-a"]
             assert session["instruments"][0]["symbol"] == "KEY-B"
 
-            portfolios = client.get("/api/v1/portfolios", headers=headers)
+            def unexpected_rebuild(*args, **kwargs):
+                raise AssertionError("Lobby endpoints must not reconstruct engines")
+
+            with monkeypatch.context() as patch:
+                patch.setattr(session_routes, "rebuild_engine", unexpected_rebuild)
+                patch.setattr(api_common, "rebuild_engine", unexpected_rebuild)
+                portfolios = client.get("/api/v1/portfolios", headers=headers)
+                sessions = client.get("/api/v1/sessions", headers=headers)
             assert portfolios.status_code == 200
             assert len(portfolios.json()) == 1
             assert portfolios.json()[0]["name"] == "Starter Portfolio"
             assert Decimal(portfolios.json()[0]["starting_cash"]) == Decimal("100000")
+            assert Decimal(portfolios.json()[0]["equity"]) == Decimal("100000")
+            assert sessions.status_code == 200
+            assert sessions.json()["items"][0]["id"] == session["id"]
+            assert sessions.json()["items"][0]["instruments"][0]["symbol"] == "KEY-B"
 
             recovered = client.get(
                 f"/api/v1/sessions/{session['id']}",

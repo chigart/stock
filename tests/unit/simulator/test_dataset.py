@@ -10,6 +10,7 @@ import pyarrow.parquet as pq
 import pytest
 
 import stock_market_platform.simulator.dataset as dataset_module
+from stock_market_platform.simulator.catalog import load_gold_game_catalog
 from stock_market_platform.simulator.dataset import (
     _market_data_row_groups,
     inspect_gold_dataset,
@@ -81,6 +82,34 @@ def test_rank_gold_instruments_by_volume_uses_range_and_stable_ties(
     )
 
     assert ranked == ("key-b", "key-c", "key-a")
+
+
+def test_load_gold_game_catalog_checks_manifest_binding_and_checksum(
+    tmp_path: Path,
+    gold_writer,
+) -> None:
+    gold_writer(
+        tmp_path,
+        [
+            make_bar("key-a", date(2020, 1, 2)),
+            make_bar("key-a", date(2020, 1, 3)),
+        ],
+    )
+
+    catalog, version = load_gold_game_catalog(tmp_path)
+
+    assert catalog.dataset_path == "game_daily_bars/v1.0/test.parquet"
+    assert catalog.inspection is not None
+    assert catalog.inspection.instruments[0].instrument.symbol == "KEY-A"
+    assert version == hashlib.sha256(
+        (tmp_path / "manifest.json").read_bytes()
+    ).hexdigest()
+
+    manifest = json.loads((tmp_path / "manifest.json").read_text(encoding="utf-8"))
+    catalog_path = tmp_path / manifest["game_catalogs"][0]["relative_path"]
+    catalog_path.write_text("{}")
+    with pytest.raises(ValueError, match="catalog checksum mismatch"):
+        load_gold_game_catalog(tmp_path)
 
 
 def test_rank_gold_instruments_sums_volume_beyond_decimal128_precision(

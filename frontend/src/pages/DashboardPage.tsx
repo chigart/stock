@@ -9,19 +9,34 @@ import type {
 import { useAuth } from "../auth/AuthContext";
 import { MarketScene } from "../components/MarketScene";
 import { ErrorMessage, LoadingMessage } from "../components/StatusMessage";
+import type { DashboardData } from "../lib/dashboardCache";
+import {
+  getDashboardData,
+  setDashboardData,
+} from "../lib/dashboardCache";
 import { errorMessage, formatCurrency, formatDate } from "../lib/format";
 
 export function DashboardPage() {
-  const { token } = useAuth();
+  const { token, user } = useAuth();
+  const userId = user?.id;
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const [portfolios, setPortfolios] = useState<Portfolio[]>([]);
-  const [sessions, setSessions] = useState<SimulationListItem[]>([]);
-  const [options, setOptions] = useState<QuickStartOptions | null>(null);
+  const [initialData] = useState(() =>
+    userId ? getDashboardData(userId) : null,
+  );
+  const [portfolios, setPortfolios] = useState<Portfolio[]>(
+    initialData?.portfolios ?? [],
+  );
+  const [sessions, setSessions] = useState<SimulationListItem[]>(
+    initialData?.sessions ?? [],
+  );
+  const [options, setOptions] = useState<QuickStartOptions | null>(
+    initialData?.options ?? null,
+  );
   const [selectedPortfolio, setSelectedPortfolio] = useState(
     searchParams.get("portfolio") ?? "",
   );
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(initialData === null);
   const [busyPreset, setBusyPreset] = useState<string | null>(null);
   const [gameError, setGameError] = useState<string | null>(null);
   const [workspaceError, setWorkspaceError] = useState<string | null>(null);
@@ -31,27 +46,52 @@ export function DashboardPage() {
 
   const load = useCallback(async () => {
     if (!token) return;
-    setLoading(true);
+    const cachedData = userId ? getDashboardData(userId) : null;
+    setLoading(cachedData === null);
     setWorkspaceError(null);
     setGameError(null);
-    const workspace = Promise.all([api.portfolios(token), api.sessions(token)])
-      .then(([portfolioRows, sessionPage]) => {
-        setPortfolios(portfolioRows);
-        setSessions(sessionPage.items);
-      })
-      .catch((reason: unknown) => setWorkspaceError(errorMessage(reason)));
-    const gameOptions = api
-      .quickStartOptions(token)
-      .then((response) => {
-        setOptions(response);
-      })
-      .catch((reason: unknown) => {
-        setOptions(null);
-        setGameError(errorMessage(reason));
-      });
-    await Promise.all([workspace, gameOptions]);
+    const [workspaceResult, optionsResult] = await Promise.all([
+      Promise.all([api.portfolios(token), api.sessions(token)])
+        .then(([portfolioRows, sessionPage]) => ({
+          portfolios: portfolioRows,
+          sessions: sessionPage.items,
+        }))
+        .catch((reason: unknown) => ({ error: reason })),
+      api
+        .quickStartOptions(token)
+        .then((response) => ({ options: response }))
+        .catch((reason: unknown) => ({ error: reason })),
+    ]);
+    let updatedData: DashboardData = cachedData ?? {
+      portfolios: [],
+      sessions: [],
+      options: null,
+    };
+    if ("error" in workspaceResult) {
+      setWorkspaceError(errorMessage(workspaceResult.error));
+    } else {
+      setPortfolios(workspaceResult.portfolios);
+      setSessions(workspaceResult.sessions);
+      updatedData = {
+        ...updatedData,
+        portfolios: workspaceResult.portfolios,
+        sessions: workspaceResult.sessions,
+      };
+    }
+    if ("error" in optionsResult) {
+      setGameError(errorMessage(optionsResult.error));
+    } else {
+      setOptions(optionsResult.options);
+      updatedData = { ...updatedData, options: optionsResult.options };
+    }
+    if (
+      userId &&
+      (!("error" in workspaceResult) || !("error" in optionsResult))
+    ) {
+      setDashboardData(userId, updatedData);
+    }
     setLoading(false);
-  }, [token]);
+  }, [token, userId]);
 
   useEffect(() => {
     void load();

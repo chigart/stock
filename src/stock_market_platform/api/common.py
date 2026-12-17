@@ -10,7 +10,12 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from stock_market_platform.api.config import ApiSettings
-from stock_market_platform.api.models import Portfolio, SimulationSession
+from stock_market_platform.api.models import (
+    Portfolio,
+    PositionRecord,
+    SimulationSession,
+    SnapshotRecord,
+)
 from stock_market_platform.api.schemas import PortfolioResponse
 from stock_market_platform.api.service import (
     create_engine as reconstruct_engine,
@@ -18,7 +23,10 @@ from stock_market_platform.api.service import (
 from stock_market_platform.api.service import (
     ownership_scoped_session,
 )
+from stock_market_platform.simulator.catalog import load_gold_game_catalog
 from stock_market_platform.simulator.engine import HistoricalSimulation
+from stock_market_platform.simulator.gold_manifest import gold_manifest_version
+from stock_market_platform.simulator.models import Position
 
 logger = logging.getLogger(__name__)
 
@@ -151,6 +159,112 @@ def portfolio_response(
                 for position in engine.positions
             )
         ],
+        created_at=portfolio.created_at,
+    )
+
+
+def lightweight_portfolio_response(
+    db: Session,
+    portfolio: Portfolio,
+    settings: ApiSettings,
+) -> PortfolioResponse:
+    simulation = db.scalar(
+        select(SimulationSession)
+        .where(SimulationSession.portfolio_id == portfolio.id)
+        .order_by(SimulationSession.updated_at.desc())
+        .limit(1)
+    )
+    if simulation is None:
+        return PortfolioResponse(
+            id=portfolio.id,
+            name=portfolio.name,
+            starting_cash=portfolio.starting_cash,
+            cash=portfolio.starting_cash,
+            market_value=Decimal("0"),
+            equity=portfolio.starting_cash,
+            realized_pnl=Decimal("0"),
+            unrealized_pnl=Decimal("0"),
+            holdings=[],
+            instruments=[],
+            created_at=portfolio.created_at,
+        )
+
+    try:
+        current_version = gold_manifest_version(settings.data_lake_root)
+    except ValueError:
+        current_version = None
+    if current_version is None or simulation.dataset_version != current_version:
+        return PortfolioResponse(
+            id=portfolio.id,
+            name=portfolio.name,
+            starting_cash=portfolio.starting_cash,
+            cash=None,
+            market_value=None,
+            equity=None,
+            realized_pnl=None,
+            unrealized_pnl=None,
+            holdings=[],
+            instruments=[],
+            simulation_available=False,
+            created_at=portfolio.created_at,
+        )
+
+    try:
+        catalog, _ = load_gold_game_catalog(
+            settings.data_lake_root,
+            dataset_path=simulation.dataset_path,
+        )
+    except ValueError as error:
+        raise api_error("invalid_dataset", str(error), 422) from error
+    if catalog.inspection is None:
+        raise api_error(
+            "invalid_dataset",
+            "The precompiled Gold game catalog has no instrument metadata",
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+        )
+    snapshot = db.scalar(
+        select(SnapshotRecord)
+        .where(SnapshotRecord.session_id == simulation.id)
+        .order_by(SnapshotRecord.trade_date.desc())
+        .limit(1)
+    )
+    positions = [
+        Position(
+            instrument_key=row.instrument_key,
+            quantity=row.quantity,
+            average_cost=row.average_cost,
+        )
+        for row in db.scalars(
+            select(PositionRecord).where(PositionRecord.session_id == simulation.id)
+        )
+    ]
+    metadata = {
+        coverage.instrument.instrument_key: coverage.instrument
+        for coverage in catalog.inspection.instruments
+    }
+    missing_metadata = sorted(
+        position.instrument_key
+        for position in positions
+        if position.instrument_key not in metadata
+    )
+    if missing_metadata:
+        raise api_error(
+            "invalid_dataset",
+            "Gold game catalog is missing instruments: "
+            + ", ".join(missing_metadata),
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+        )
+    return PortfolioResponse(
+        id=portfolio.id,
+        name=portfolio.name,
+        starting_cash=portfolio.starting_cash,
+        cash=snapshot.cash if snapshot else portfolio.starting_cash,
+        market_value=snapshot.market_value if snapshot else Decimal("0"),
+        equity=snapshot.equity if snapshot else portfolio.starting_cash,
+        realized_pnl=snapshot.realized_pnl if snapshot else Decimal("0"),
+        unrealized_pnl=snapshot.unrealized_pnl if snapshot else Decimal("0"),
+        holdings=positions,
+        instruments=[metadata[position.instrument_key] for position in positions],
         created_at=portfolio.created_at,
     )
 

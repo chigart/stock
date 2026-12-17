@@ -14,6 +14,7 @@ from typing import Protocol
 import pyarrow as pa
 import pyarrow.parquet as pq
 
+from stock_market_platform.historical.game_catalog import write_game_catalog
 from stock_market_platform.historical.lake import layer_path, write_json_atomic
 from stock_market_platform.historical.models import GoldDatasetReport
 
@@ -421,6 +422,16 @@ def export_gold_datasets(
         ):
             raise ValueError(f"Invalid Gold manifest dataset entry: {manifest_path}")
         datasets[f"{entry['dataset']}:{entry['selection_id']}"] = entry
+    raw_catalogs = manifest.get("game_catalogs", [])
+    if not isinstance(raw_catalogs, list) or any(
+        not isinstance(entry, dict)
+        or not isinstance(entry.get("dataset_path"), str)
+        for entry in raw_catalogs
+    ):
+        raise ValueError(f"Invalid Gold game catalogs: {manifest_path}")
+    game_catalogs = {
+        str(entry["dataset_path"]): entry for entry in raw_catalogs
+    }
     reports = []
     for product in selected_products:
         relative_path = (
@@ -452,6 +463,12 @@ def export_gold_datasets(
             "filters": applied_filters,
             "metric_semantics": product.metric_semantics,
         }
+        if product.name == "game_daily_bars":
+            game_catalogs[relative_path.as_posix()] = write_game_catalog(
+                gold_root,
+                relative_path.as_posix(),
+                checksum,
+            )
         reports.append(report)
         logger.info(
             "Exported Gold dataset: dataset=%s rows=%d path=%s",
@@ -463,6 +480,9 @@ def export_gold_datasets(
     manifest["generated_at"] = datetime.now(timezone.utc).isoformat()
     manifest["datasets"] = [
         datasets[key] for key in sorted(datasets)
+    ]
+    manifest["game_catalogs"] = [
+        game_catalogs[key] for key in sorted(game_catalogs)
     ]
     write_json_atomic(manifest_path, manifest)
     return tuple(reports)

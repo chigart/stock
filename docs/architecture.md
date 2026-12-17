@@ -69,7 +69,9 @@ for debugging. The local FastAPI backend serves persisted historical
 simulations through a React + TypeScript frontend. A paginated read-only
 market-history endpoint returns bars only through the persisted simulation
 clock, using the session's pinned Gold manifest. See the [API guide](api.md)
-for its architecture and operations. Separate authenticated API analytics
+for its architecture and operations. Gold exports include a checksummed
+precompiled game catalog, and lobby collections read persisted summaries
+instead of replaying every saved simulation. Separate authenticated API analytics
 routes query ClickHouse Marts using a read-only account; ClickHouse outages do
 not block Gold-backed game history or PostgreSQL-backed simulation state.
 
@@ -221,7 +223,6 @@ components in parallel. Historical processing defaults to a deterministic 5%
 sample and supports date, category, symbol, file, and Gold-product parameters.
 Raw files remain available for replay and date-range backfills. Airflow and
 its dependencies are excluded from the application runtime.
-
 PostgreSQL and ClickHouse have separate responsibilities: PostgreSQL is
 reserved for transactional application state, while ClickHouse is intended
 for analytical workloads. They are not interchangeable stores for the same

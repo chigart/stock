@@ -9,6 +9,8 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
+from stock_market_platform.historical.game_catalog import write_game_catalog
+
 GOLD_SCHEMA = pa.schema(
     [
         pa.field("trade_date", pa.date32(), nullable=False),
@@ -58,6 +60,13 @@ def write_gold(root: Path, records: list[dict[str, Any]]) -> Path:
     output.parent.mkdir(parents=True, exist_ok=True)
     table = pa.Table.from_pylist(records, schema=GOLD_SCHEMA)
     pq.write_table(table, output, compression="zstd")
+    dataset_checksum = hashlib.sha256(output.read_bytes()).hexdigest()
+    root.mkdir(parents=True, exist_ok=True)
+    catalog_entry = write_game_catalog(
+        root,
+        relative_path.as_posix(),
+        dataset_checksum,
+    )
     manifest = {
         "manifest_version": 1,
         "schema_version": "1.0",
@@ -66,13 +75,13 @@ def write_gold(root: Path, records: list[dict[str, Any]]) -> Path:
                 "dataset": "game_daily_bars",
                 "relative_path": relative_path.as_posix(),
                 "rows_written": table.num_rows,
-                "sha256": hashlib.sha256(output.read_bytes()).hexdigest(),
+                "sha256": dataset_checksum,
                 "schema_version": "1.0",
                 "selection_id": "test",
             }
         ],
+        "game_catalogs": [catalog_entry],
     }
-    root.mkdir(parents=True, exist_ok=True)
     (root / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
     return output
 

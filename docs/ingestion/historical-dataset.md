@@ -197,6 +197,16 @@ The daily market mart is already aggregated by source/category/date and cannot
 apply a symbol filter. When symbols are requested, the manifest records that
 the daily-market product did not apply that filter.
 
+Exporting `game_daily_bars` also generates a versioned, checksummed
+`game_catalog/v1/` JSON artifact and records it in the Gold manifest. The
+catalog is derived from the exact exported Parquet file and contains dataset
+coverage, instrument metadata, and the top 100 volume-ranked instruments for
+each built-in game era. The API uses it for quick-start options and lightweight
+lobby summaries instead of scanning the full bars file or replaying each saved
+session. Existing Gold releases need a `historical gold` export with
+`--datasets game_daily_bars` to generate the catalog; quick-start endpoints return
+a clear dataset error when its matching catalog is missing or invalid.
+
 ### Historical trading simulator
 
 The standalone `stock_market_platform.simulator` package consumes a Gold

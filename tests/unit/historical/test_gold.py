@@ -112,6 +112,62 @@ def test_gold_game_export_is_streamed_reproducible_and_checksummed(
     assert manifest["datasets"][0]["filters"]["symbols"] == ["ABC"]
 
 
+def test_gold_export_precomputes_game_catalog_and_quick_start_ranking(
+    tmp_path: Path,
+) -> None:
+    rows = []
+    for instrument_key, symbol, volume in (
+        ("key-a", "AAA", Decimal("10")),
+        ("key-b", "BBB", Decimal("1000")),
+    ):
+        for trade_date in (
+            date(2020, 2, 19),
+            date(2020, 2, 20),
+            date(2020, 8, 3),
+        ):
+            rows.append(
+                (
+                    trade_date,
+                    instrument_key,
+                    "source-data",
+                    symbol,
+                    "nasdaq",
+                    Decimal("10"),
+                    Decimal("12"),
+                    Decimal("9"),
+                    Decimal("11"),
+                    Decimal("10.5"),
+                    volume,
+                )
+            )
+    client = _FakeGoldClient(
+        [rows],
+        instrument_keys=("key-a", "key-b"),
+    )
+
+    report = export_gold_datasets(
+        client,
+        root=tmp_path / "lake",
+        products=("game_daily_bars",),
+    )[0]
+
+    gold_root = tmp_path / "lake" / "gold"
+    manifest = json.loads((gold_root / "manifest.json").read_text(encoding="utf-8"))
+    catalog_entry = manifest["game_catalogs"][0]
+    catalog_path = gold_root / catalog_entry["relative_path"]
+    catalog = json.loads(catalog_path.read_text(encoding="utf-8"))
+
+    assert catalog_entry["dataset_path"] == report.relative_path
+    assert catalog_entry["dataset_sha256"] == report.sha256
+    assert hashlib.sha256(catalog_path.read_bytes()).hexdigest() == catalog_entry["sha256"]
+    assert catalog["inspection"]["session_count"] == 3
+    assert catalog["preset_rankings"]["covid_crash"] == ["key-b", "key-a"]
+    assert {
+        row["instrument"]["instrument_key"]
+        for row in catalog["inspection"]["instruments"]
+    } == {"key-a", "key-b"}
+
+
 def test_market_product_marks_symbol_filter_as_not_applied(tmp_path: Path) -> None:
     client = _FakeGoldClient()
 

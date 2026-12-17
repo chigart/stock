@@ -85,13 +85,14 @@ the deterministic engine by replaying the commands and rejects a session if
 its pinned manifest changes. Session mutations lock the PostgreSQL session row,
 preventing conflicting advances or order operations across API workers.
 
-Session and portfolio collection responses remain available when a saved
-simulation's pinned manifest no longer matches the active Gold dataset. Such
-session list items set `simulation_available` to `false`; portfolio balances
-are `null` and `simulation_available` is `false` when its latest simulation
-cannot be reconstructed. These sessions remain persisted but cannot be resumed
-or replayed against a different dataset. New simulations can use the active
-dataset without deleting the old records.
+Session and portfolio collection responses use persisted session configuration,
+portfolio snapshots, and positions rather than reconstructing each engine.
+Availability is determined from the pinned Gold manifest version; detailed
+session and performance requests still validate the dataset and reconstruct
+the engine. If a saved simulation's pinned manifest no longer matches the
+active Gold dataset, session list items set `simulation_available` to `false`
+and portfolio balances are `null`. These sessions remain persisted but cannot
+be resumed or replayed against a different dataset.
 
 The quick-start options endpoint exposes only built-in eras fully covered by
 the current Gold dataset: the dot-com bubble (2000-03-10–2002-10-09), global
@@ -103,6 +104,15 @@ in-memory simulation bounded for large Gold exports. It reuses the user's
 earliest portfolio or creates a $100,000 starter portfolio, starts the
 simulation, and advances to the first observed market session. Portfolio
 selection remains optional.
+The Gold export precomputes period coverage, instrument metadata, and the
+volume rankings in a checksummed `game_catalog` artifact. Quick-start options
+and portfolio/session lists read this compact index instead of scanning or
+replaying the full market-data history. Regenerate the Gold `game_daily_bars`
+export to create or update its catalog.
+
+The lobby keeps the most recently loaded summaries in browser memory and
+renders them immediately on return while refreshing from the API. If the
+refresh fails, the cached summaries remain visible alongside an error notice.
 
 Gold inspection and parsed market bars are cached in a bounded process-local
 cache keyed by the dataset file's identity and manifest metadata. File

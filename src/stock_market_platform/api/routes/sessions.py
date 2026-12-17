@@ -2,17 +2,15 @@
 
 from datetime import date
 from decimal import Decimal
-from pathlib import Path
 from typing import Any, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, Query, Request, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from stock_market_platform.api.common import (
     api_error,
-    is_simulation_unavailable_error,
     owned_portfolio,
     owned_session,
     rebuild_engine,
@@ -44,16 +42,21 @@ from stock_market_platform.api.service import (
     persist_engine_state,
     session_summary,
 )
+from stock_market_platform.simulator.catalog import load_gold_game_catalog
 from stock_market_platform.simulator.dataset import (
     HistoricalMarketData,
     load_gold_market_data,
     pre_session_history_start,
-    rank_gold_instruments_by_volume,
 )
 from stock_market_platform.simulator.engine import (
     HistoricalSimulation,
     SimulationStateError,
 )
+from stock_market_platform.simulator.game_catalog import (
+    GAME_PRESETS,
+    PrecompiledGameCatalog,
+)
+from stock_market_platform.simulator.gold_manifest import gold_manifest_version
 from stock_market_platform.simulator.models import (
     DailyBar,
     DatasetInspection,
@@ -62,57 +65,7 @@ from stock_market_platform.simulator.models import (
 
 router = APIRouter(prefix="/api/v1", tags=["sessions"])
 
-_QUICK_START_PRESETS = {
-    "dotcom": (
-        "Dot-com bubble",
-        "Ride the rise and crash of early internet stocks.",
-        date(2000, 3, 10),
-        date(2002, 10, 9),
-    ),
-    "financial_crisis": (
-        "Global financial crisis",
-        "Trade through the 2007–2009 market collapse and recovery.",
-        date(2007, 10, 9),
-        date(2009, 3, 9),
-    ),
-    "covid_crash": (
-        "COVID-19 crash",
-        "Experience the rapid selloff and rebound in 2020.",
-        date(2020, 2, 19),
-        date(2020, 8, 3),
-    ),
-}
 _DEFAULT_STARTING_CASH = Decimal("100000")
-_MAX_QUICK_START_INSTRUMENTS = 100
-
-
-def _select_quick_start_instrument_keys(
-    ranked_instrument_keys: tuple[str, ...],
-) -> tuple[str, ...]:
-    return ranked_instrument_keys[:_MAX_QUICK_START_INSTRUMENTS]
-
-
-def _quick_start_instrument_keys(
-    inspection: DatasetInspection,
-    start_date: date,
-    end_date: date,
-    data_lake_root: Path,
-) -> tuple[str, ...]:
-    eligible_keys = sorted(
-        coverage.instrument.instrument_key
-        for coverage in inspection.instruments
-        if coverage.first_date <= end_date and coverage.last_date >= start_date
-    )
-    if not eligible_keys:
-        return ()
-    ranked_keys = rank_gold_instruments_by_volume(
-        data_lake_root,
-        instrument_keys=tuple(eligible_keys),
-        start_date=start_date,
-        end_date=end_date,
-        dataset_path=inspection.dataset_path,
-    )
-    return _select_quick_start_instrument_keys(ranked_keys)
 
 
 @router.get(
@@ -247,26 +200,25 @@ def _quick_start_presets(
     inspection: DatasetInspection,
 ) -> list[QuickStartPresetResponse]:
     presets: list[QuickStartPresetResponse] = []
-    for preset_id, (title, description, start_date, end_date) in (
-        _QUICK_START_PRESETS.items()
-    ):
+    for preset_id, preset in GAME_PRESETS.items():
         if (
-            inspection.first_session > start_date
-            or inspection.last_session < end_date
+            inspection.first_session > preset.start_date
+            or inspection.last_session < preset.end_date
         ):
             continue
         instrument_count = sum(
-            coverage.first_date <= end_date and coverage.last_date >= start_date
+            coverage.first_date <= preset.end_date
+            and coverage.last_date >= preset.start_date
             for coverage in inspection.instruments
         )
         if instrument_count:
             presets.append(
                 QuickStartPresetResponse(
                     id=preset_id,
-                    title=title,
-                    description=description,
-                    start_date=start_date,
-                    end_date=end_date,
+                    title=preset.title,
+                    description=preset.description,
+                    start_date=preset.start_date,
+                    end_date=preset.end_date,
                     instrument_count=instrument_count,
                 )
             )
@@ -282,11 +234,18 @@ def quick_start_options(
     user: User = Depends(get_current_user),
 ) -> QuickStartOptionsResponse:
     try:
-        inspection, version = inspect_dataset(
+        catalog, version = load_gold_game_catalog(
             request.app.state.settings.data_lake_root
         )
     except (OSError, ValueError) as error:
         raise api_error("invalid_dataset", str(error), 422) from error
+    inspection = catalog.inspection
+    if inspection is None:
+        raise api_error(
+            "no_supported_periods",
+            "The historical dataset does not cover any built-in game period",
+            422,
+        )
     presets = _quick_start_presets(inspection)
     if not presets:
         raise api_error(
@@ -314,24 +273,22 @@ def quick_start_session(
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     try:
-        inspection, dataset_version = inspect_dataset(
+        catalog, dataset_version = load_gold_game_catalog(
             request.app.state.settings.data_lake_root
         )
+        inspection = catalog.inspection
+        if inspection is None:
+            raise ValueError("The historical dataset contains no game data")
         presets = {
             preset.id: preset for preset in _quick_start_presets(inspection)
         }
         preset = presets.get(body.preset_id)
         if preset is None:
             raise ValueError("The selected historical period is not available")
-        instrument_keys = _quick_start_instrument_keys(
-            inspection,
-            preset.start_date,
-            preset.end_date,
-            request.app.state.settings.data_lake_root,
-        )
+        instrument_keys = catalog.preset_rankings.get(preset.id, ())
         market_data = load_gold_market_data(
             request.app.state.settings.data_lake_root,
-            dataset_path=inspection.dataset_path,
+            dataset_path=catalog.dataset_path,
             instrument_keys=instrument_keys,
             start_date=preset.start_date,
             end_date=preset.end_date,
@@ -478,13 +435,27 @@ def list_sessions(
             .limit(limit)
         )
     )
+    if not rows:
+        return PageResponse[SessionListResponse](
+            items=[],
+            limit=limit,
+            offset=offset,
+            total=total,
+        )
     items: list[SessionListResponse] = []
+    try:
+        current_dataset_version = gold_manifest_version(
+            request.app.state.settings.data_lake_root
+        )
+    except ValueError:
+        current_dataset_version = None
+    catalogs: dict[str, PrecompiledGameCatalog] = {}
+
     for row in rows:
-        try:
-            engine = rebuild_engine(db, row, request.app.state.settings)
-        except HTTPException as error:
-            if not is_simulation_unavailable_error(error):
-                raise
+        if (
+            current_dataset_version is None
+            or row.dataset_version != current_dataset_version
+        ):
             items.append(
                 SessionListResponse(
                     id=row.id,
@@ -501,16 +472,40 @@ def list_sessions(
                 )
             )
             continue
+        if row.dataset_path not in catalogs:
+            try:
+                catalogs[row.dataset_path], _ = load_gold_game_catalog(
+                    request.app.state.settings.data_lake_root,
+                    dataset_path=row.dataset_path,
+                )
+            except ValueError as error:
+                raise api_error("invalid_dataset", str(error), 422) from error
+        catalog = catalogs[row.dataset_path]
+        if catalog.inspection is None:
+            raise api_error(
+                "invalid_dataset",
+                "The precompiled Gold game catalog has no instrument metadata",
+                422,
+            )
+        config = SimulationConfig.model_validate(row.config)
+        available_instruments = {
+            coverage.instrument.instrument_key: coverage.instrument
+            for coverage in catalog.inspection.instruments
+        }
         items.append(
             SessionListResponse(
                 id=row.id,
                 portfolio_id=row.portfolio_id,
                 dataset_path=row.dataset_path,
                 dataset_version=row.dataset_version,
-                status=engine.status.value,
-                current_date=engine.current_date,
-                config=engine.config,
-                instruments=list(engine.instruments),
+                status=row.status,
+                current_date=row.current_date,
+                config=config,
+                instruments=[
+                    available_instruments[key]
+                    for key in config.instrument_keys
+                    if key in available_instruments
+                ],
                 simulation_available=True,
                 version=row.version,
                 created_at=row.created_at,

@@ -1,6 +1,5 @@
 """Validated, bounded-memory access to Gold game-ready daily bars."""
 
-import json
 from bisect import bisect_left
 from collections.abc import Mapping
 from datetime import date, timedelta
@@ -14,6 +13,18 @@ import pyarrow.compute as pc
 import pyarrow.dataset as ds
 import pyarrow.parquet as pq
 
+from stock_market_platform.simulator.gold_manifest import (
+    dataset_cache_identity as _dataset_cache_identity,
+)
+from stock_market_platform.simulator.gold_manifest import (
+    read_gold_manifest as _read_manifest,
+)
+from stock_market_platform.simulator.gold_manifest import (
+    resolve_gold_path as _resolve_dataset_path,
+)
+from stock_market_platform.simulator.gold_manifest import (
+    select_game_dataset_entry as _select_entry,
+)
 from stock_market_platform.simulator.gold_validation import verify_dataset_file
 from stock_market_platform.simulator.models import (
     DailyBar,
@@ -22,8 +33,6 @@ from stock_market_platform.simulator.models import (
     InstrumentCoverage,
 )
 
-GOLD_MANIFEST_VERSION = 1
-GOLD_SCHEMA_VERSION = "1.0"
 PRE_SESSION_LOOKBACK_DAYS = 30
 _DATASET_CACHE_LOCK = RLock()
 _MARKET_DATA_SCAN_BATCH_SIZE = 4_096
@@ -75,79 +84,6 @@ class HistoricalMarketData:
 
     def bars_on(self, trade_date: date) -> Mapping[str, DailyBar]:
         return self._bars_by_date.get(trade_date, MappingProxyType({}))
-
-
-def _read_manifest(gold_root: Path) -> dict[str, object]:
-    manifest_path = gold_root / "manifest.json"
-    try:
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as error:
-        raise ValueError(f"Cannot read Gold manifest {manifest_path}: {error}") from error
-    if not isinstance(manifest, dict):
-        raise ValueError(f"Invalid Gold manifest: {manifest_path}")
-    if manifest.get("manifest_version") != GOLD_MANIFEST_VERSION:
-        raise ValueError("Unsupported Gold manifest version")
-    if manifest.get("schema_version") != GOLD_SCHEMA_VERSION:
-        raise ValueError("Unsupported Gold schema version")
-    entries = manifest.get("datasets")
-    if not isinstance(entries, list):
-        raise ValueError("Gold manifest datasets must be a list")
-    return manifest
-
-
-def _select_entry(
-    manifest: Mapping[str, object],
-    dataset_path: str | None,
-) -> Mapping[str, object]:
-    entries = manifest["datasets"]
-    assert isinstance(entries, list)
-    candidates = [
-        entry
-        for entry in entries
-        if isinstance(entry, dict)
-        and entry.get("dataset") == "game_daily_bars"
-        and entry.get("schema_version") == GOLD_SCHEMA_VERSION
-    ]
-    if dataset_path is not None:
-        candidates = [
-            entry
-            for entry in candidates
-            if entry.get("relative_path") == dataset_path
-        ]
-    if len(candidates) != 1:
-        if not candidates:
-            raise ValueError("Gold manifest has no matching game_daily_bars product")
-        raise ValueError(
-            "Gold manifest has multiple game_daily_bars products; "
-            "select one with dataset_path"
-        )
-    return candidates[0]
-
-
-def _resolve_dataset_path(gold_root: Path, relative_path: object) -> Path:
-    if not isinstance(relative_path, str) or not relative_path:
-        raise ValueError("Gold dataset entry has an invalid relative_path")
-    path = Path(relative_path)
-    if path.is_absolute() or ".." in path.parts:
-        raise ValueError("Gold dataset relative_path must stay under the Gold root")
-    root = gold_root.resolve()
-    resolved = (root / path).resolve()
-    try:
-        resolved.relative_to(root)
-    except ValueError as error:
-        raise ValueError("Gold dataset path escapes the Gold root") from error
-    return resolved
-
-
-def _dataset_cache_identity(path: Path) -> tuple[int, int, int, int, int]:
-    stat = path.stat()
-    return (
-        stat.st_dev,
-        stat.st_ino,
-        stat.st_size,
-        stat.st_mtime_ns,
-        stat.st_ctime_ns,
-    )
 
 
 def load_gold_market_data(
