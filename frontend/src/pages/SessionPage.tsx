@@ -346,51 +346,76 @@ export function SessionPage() {
             </section>
           )}
 
-          <section className="panel game-positions">
-            <div className="game-panel-heading">
-              <div><p className="eyebrow">WHAT YOU OWN</p><h2>Your stocks</h2></div>
-              <span className="position-count">{session.positions.length}</span>
-            </div>
-            {session.positions.length === 0 ? (
-              <p className="empty-positions">
-                Your portfolio is empty. Buy a few shares to get started.
-              </p>
-            ) : (
-              <ul>
-                {session.positions.slice(0, 5).map((position) => (
-                  <li key={position.instrument_key}>
-                    <strong>{instrumentSymbol(session.instruments, position.instrument_key)}</strong>
-                    <span>{position.quantity.toLocaleString()} shares</span>
-                    <b>{formatCurrency(position.average_cost)}</b>
-                  </li>
-                ))}
-                {session.positions.length > 5 && (
-                  <li className="more-positions">
-                    +{session.positions.length - 5} more in your portfolio
-                  </li>
-                )}
-              </ul>
-            )}
-          </section>
         </aside>
       </div>
 
-      {isRunning && (
-        <div className="advance-hint">
-          <span aria-hidden="true">💡</span>
-          <p>
-            <strong>What happens next?</strong> Advance one trading day to see
-            your orders fill at the actual opening price.
-          </p>
-          <button
-            className="button button-primary button-small"
-            disabled={Boolean(busyAction)}
-            onClick={() => void runAction("advance")}
-          >
-            {busyAction === "advance" ? "Advancing…" : "Next day"}
-          </button>
+      <section className="panel game-positions">
+        <div className="game-panel-heading">
+          <div><p className="eyebrow">WHAT YOU OWN</p><h2>Your stocks</h2></div>
+          <span className="position-count">{session.positions.length}</span>
         </div>
-      )}
+        {session.positions.length === 0 ? (
+          <p className="empty-positions">
+            Your portfolio is empty. Buy a few shares to get started.
+          </p>
+        ) : (
+          <ul>
+            {session.positions.map((position) => {
+              const currentPrice =
+                session.current_market_data[position.instrument_key]?.close ?? null;
+              const numericCurrentPrice =
+                currentPrice === null ? null : Number(currentPrice);
+              const purchasePrice = Number(position.average_cost);
+              const currentPriceClass =
+                numericCurrentPrice === null ||
+                !Number.isFinite(numericCurrentPrice) ||
+                !Number.isFinite(purchasePrice)
+                  ? ""
+                  : numericCurrentPrice > purchasePrice
+                    ? "ticker-return-positive"
+                    : numericCurrentPrice < purchasePrice
+                      ? "ticker-return-negative"
+                      : "";
+              const dailyReturn = instrumentDailyReturn(
+                session,
+                position.instrument_key,
+              );
+              return (
+                <li key={position.instrument_key}>
+                  <div className="game-position-heading">
+                    <strong>{instrumentSymbol(session.instruments, position.instrument_key)}</strong>
+                    <span>{position.quantity.toLocaleString()} shares</span>
+                  </div>
+                  <div className="game-position-metrics">
+                    <span>
+                      <small>Purchase</small>
+                      <b>{formatCurrency(position.average_cost)}</b>
+                    </span>
+                    <span className={currentPriceClass}>
+                      <small>Current</small>
+                      <b>{formatCurrency(currentPrice)}</b>
+                    </span>
+                    <span className={dailyReturnClass(dailyReturn)}>
+                      <small>1 day</small>
+                      <b>{dailyReturnLabel(dailyReturn)}</b>
+                    </span>
+                    <span>
+                      <small>Total value</small>
+                      <b>
+                        {formatCurrency(
+                          numericCurrentPrice === null
+                            ? null
+                            : numericCurrentPrice * position.quantity,
+                        )}
+                      </b>
+                    </span>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </section>
 
       <details className="game-details">
         <summary>Trade history, results & beginner tips</summary>
