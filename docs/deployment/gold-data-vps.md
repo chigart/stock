@@ -13,11 +13,10 @@ The examples assume:
 - `rsync` is installed on the local machine and VPS, and your SSH user can
   write to `/srv/stock-simulator/datasets/gold/`.
 - The VPS deployment lives at `/opt/stock-simulator`, with the API Compose
-  file at `compose/api.yml`. The production helper scripts use
-  `/srv/stock-simulator` as the default data root and
-  `secrets/databases.env` as the default Compose environment file. If your
-  deployment uses other paths or environment files, use those consistently
-  below.
+  file at `compose/api.yml`. The Compose environment file is
+  `secrets/databases.env`, which defines `API_GOLD_DIR` as the host-side Gold
+  directory mounted into the API container. If your deployment uses other
+  paths or environment files, use those consistently below.
 
 ## 1. Export and validate the local Gold data
 
@@ -78,52 +77,67 @@ do not activate the partial directory; use a fresh release name for a retry.
 
 ## 3. Point the production API at the new release
 
-SSH to the VPS and edit the production API Compose file. The deployment
+SSH to the VPS and edit the Compose environment file. The deployment
 configuration is maintained on the VPS, not in this repository:
 
 ```bash
 ssh "$VPS"
-sudoedit /opt/stock-simulator/compose/api.yml
+cd /opt/stock-simulator
+nano secrets/databases.env
 ```
 
-In the `api` service, set the container's Gold root and mount the selected
-host release **read-only** at that exact container path. Replace
-`gold-YYYYMMDDTHHMMSSZ` with the release name printed in step 2:
+Update the existing `API_GOLD_DIR` entry to point to the release directory
+published in step 2. Replace `gold-YYYYMMDDTHHMMSSZ` with the printed release
+name:
 
-```yaml
-services:
-  api:
-    environment:
-      DATA_LAKE_ROOT: /app/data/gold
-    volumes:
-      - /srv/stock-simulator/datasets/gold/gold-YYYYMMDDTHHMMSSZ:/app/data/gold:ro
+```dotenv
+API_GOLD_DIR=/srv/stock-simulator/datasets/gold/gold-YYYYMMDDTHHMMSSZ
 ```
 
-Edit the existing `environment` and `volumes` entries; do not add duplicate
-YAML keys. If the service already has a Gold bind mount targeting
-`/app/data/gold`, replace its host-side path and keep the `:ro` suffix. Keep
-unrelated API settings and mounts unchanged. The host path must be the release
-directory itself (the directory containing `manifest.json`), and
-`DATA_LAKE_ROOT` must remain `/app/data/gold` because that is the path inside
-the API container.
+Do not add a duplicate `API_GOLD_DIR` entry. The value must be the release
+directory itself (the directory containing `manifest.json`). Leave the
+Compose mount target `/app/data/gold` read-only and leave `DATA_LAKE_ROOT` as
+`/app/data/gold`; those are the path and setting used inside the API container.
 
-Save the file, then validate the Compose configuration and recreate only the
-API service. Run these commands on the VPS from its deployment directory,
-using the same environment file and Compose file as the running production
-API:
+Save the file, then validate the full production Compose configuration and
+recreate only the API service. The production stack uses all three Compose
+files in this order; `databases.yml` defines `postgres`, which the API depends
+on. Docker socket access may require `sudo`; adding a user to the `docker`
+group grants root-equivalent access.
 
 ```bash
 cd /opt/stock-simulator
-docker compose --env-file secrets/databases.env \
-  -f compose/api.yml config --quiet
-docker compose --env-file secrets/databases.env \
-  -f compose/api.yml up -d --force-recreate api
-docker compose --env-file secrets/databases.env \
-  -f compose/api.yml ps api
-docker compose --env-file secrets/databases.env \
-  -f compose/api.yml exec -T api \
+sudo docker compose --env-file secrets/databases.env \
+  -f compose/databases.yml -f compose/api.yml -f compose/caddy.yml config --quiet
+```
+
+Only if validation succeeds, recreate the API service:
+
+```bash
+sudo docker compose --env-file secrets/databases.env \
+  -f compose/databases.yml -f compose/api.yml -f compose/caddy.yml \
+  up -d --force-recreate api
+```
+
+Only if the API recreation succeeds, verify its state and Gold data:
+
+```bash
+sudo docker compose --env-file secrets/databases.env \
+  -f compose/databases.yml -f compose/api.yml -f compose/caddy.yml ps api
+sudo docker compose --env-file secrets/databases.env \
+  -f compose/databases.yml -f compose/api.yml -f compose/caddy.yml \
+  exec -T api \
   python -m stock_market_platform simulator inspect --gold-dir /app/data/gold
 ```
+
+`ps api` shows the API container state. The inspection command verifies the
+mounted Gold data. A non-fatal orphan warning from `up` does not mean the API
+recreation failed.
+
+Compose may warn that monitoring containers are orphans because their services
+are not in these three files. This warning does not by itself mean the API
+update failed. Do not add `--remove-orphans` unless you intend to remove those
+containers.
 
 If Compose validation or the inspection command fails, do not treat the
 release as deployed. Correct the configuration or restore the previous
@@ -133,11 +147,11 @@ request.
 
 ## 4. Roll back or clean up
 
-To roll back, change the API mount's host path to a previously deployed
-release, leave `DATA_LAKE_ROOT` as `/app/data/gold`, validate the Compose
-configuration, and recreate the API service using the commands above. Keep
-previous release directories until the new release has been verified and is
-backed up. Remove abandoned staging directories only after confirming they
+To roll back, set `API_GOLD_DIR` in `secrets/databases.env` to a previously
+deployed release, leave `DATA_LAKE_ROOT` as `/app/data/gold`, validate the
+Compose configuration, and recreate the API service using the commands above.
+Keep previous release directories until the new release has been verified and
+is backed up. Remove abandoned staging directories only after confirming they
 are not in use.
 
 ## Session behavior
